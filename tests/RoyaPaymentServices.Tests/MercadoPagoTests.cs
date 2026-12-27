@@ -153,6 +153,20 @@ public class MercadoPagoTests
         Assert.Equal(("refund-1", """{"amount":10.5}"""), (http.Requests.Single().Headers["X-Idempotency-Key"], http.Requests.Single().Body));
     }
 
+    [Theory, InlineData("35000.00", "35000"), InlineData("35000.0", "35000"), InlineData("29.90", "29.9"), InlineData("10.05", "10.05"), InlineData("100", "100")]
+    public async Task Whole_amounts_have_no_decimals(string amount, string sent)
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"id":"p-1","init_point":"https://pay"}"""));
+        var value = decimal.Parse(amount, System.Globalization.CultureInfo.InvariantCulture);
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("a \"unit_price\":5.0,", value, "r", "https://ok", "https://no") { MarketplaceFee = value }, "token");
+        await Client(http).RefundAsync("9", value, "token", "k");
+        var bodies = http.Requests.Select(x => x.Body).ToList();
+        var item = System.Text.Json.JsonDocument.Parse(bodies[0]!).RootElement.GetProperty("items")[0];
+        Assert.Equal((sent, "a \"unit_price\":5.0,"), (item.GetProperty("unit_price").GetRawText(), item.GetProperty("title").GetString()));
+        Assert.Equal(sent, System.Text.Json.JsonDocument.Parse(bodies[0]!).RootElement.GetProperty("marketplace_fee").GetRawText());
+        Assert.Equal($$"""{"amount":{{sent}}}""", bodies[1]);
+    }
+
     [Fact]
     public async Task A_refund_without_an_answer_is_neither_done_nor_refused()
     {
