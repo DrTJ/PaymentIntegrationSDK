@@ -3,6 +3,9 @@
 Read this before adding `RoyaPaymentServices` to a project. It says what to ask the owner, what the library does and does
 not do, and when the work is finished. The step-by-step setup, with code, is in [README.md](README.md).
 
+**The project must also get the super admin payment dashboard described in [ADMIN_DASHBOARD.md](ADMIN_DASHBOARD.md).** It is
+part of the integration and not an extra. Read it before you plan the work: it decides where credentials are kept.
+
 If you are here to change the library itself, go to [Changing this library](#changing-this-library).
 
 ## 1. Look in the project first
@@ -13,6 +16,7 @@ Answer these yourself before asking anyone:
 - Does it already take payments, or call Mercado Pago, Wompi or Nequi directly? Replace that code; do not run both.
 - Where are orders or bookings stored, and what is their unique id? That id is the payment reference.
 - Where does the project keep secrets, and how is it deployed?
+- Is there a super admin role and an admin area? The payment dashboard goes there.
 - Does `nuget.config` already exist? Merge into it; do not overwrite it.
 
 ## 2. Ask the owner
@@ -46,6 +50,8 @@ command or setting name. To see whether settings are missing, call `Options.Prob
 6. Store sellers' access and refresh tokens encrypted.
 7. Do not set `MercadoPagoConfig.AccessToken`. It is shared by the whole process and can send money to the wrong seller.
 8. Do not copy this source into the project.
+9. Build the super admin dashboard of [ADMIN_DASHBOARD.md](ADMIN_DASHBOARD.md). With it, credentials and the environment come
+   from the dashboard's saved settings. The `appsettings.json` way in the README is only for trying the library out.
 
 ## 4. What the library offers
 
@@ -148,6 +154,7 @@ The library does **not** do these. Handle them in the app, or tell the owner.
 ## 6. Finished when
 
 - [ ] The project restores and builds with the package, and no source of this library was copied.
+- [ ] The super admin dashboard passes its own checklist in [ADMIN_DASHBOARD.md](ADMIN_DASHBOARD.md#3-finished-when).
 - [ ] `Problems()` returns nothing in QA.
 - [ ] `TestConnectionAsync` says `Works` and `CurrencyMismatch` is false.
 - [ ] In QA, an approved, a rejected and a pending payment each leave the order in the right state.
@@ -164,5 +171,6 @@ The library does **not** do these. Handle them in the app, or tell the owner.
 - This repository is public: no credentials, customer data or real payment ids, not even in tests.
 - Pass access tokens to each call. Never keep one in a static or shared setting.
 - Keep app matters out: orders, databases and pages belong to each project.
-- When a public method, a setting or a limit changes, update this file, the README and its **Changes** list.
+- When a public method, a setting or a limit changes, update this file, the README and its **Changes** list. A new provider
+  also needs its row in `ADMIN_DASHBOARD.md`.
 - Raise `Version` in the `.csproj`. Publish only when the owner asks, with the **Publish** workflow.

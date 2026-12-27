@@ -13,6 +13,10 @@ The library talks to providers and nothing else. Orders, receipts, databases and
 **Coding agents: read [AGENTS.md](https://github.com/DrTJ/PaymentIntegrationSDK/blob/main/AGENTS.md) first.** It has the
 questions to ask the owner, every method, the limits and the finish checklist.
 
+**Every project also needs the super admin payment dashboard** described in
+[ADMIN_DASHBOARD.md](https://github.com/DrTJ/PaymentIntegrationSDK/blob/main/ADMIN_DASHBOARD.md): credentials, test and production
+switch, payments, refunds, seller balances and more.
+
 ## Install it
 
 The package is in GitHub Packages, which asks for a token even to read.
