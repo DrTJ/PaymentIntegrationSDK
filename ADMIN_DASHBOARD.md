@@ -52,6 +52,7 @@ One tab for each provider. A super admin sets up and switches a provider here, w
 | Mercado Pago | Client ID, Client Secret, Access Token, webhook secret | `TestConnectionAsync(token)`; test payment with `CreateCheckoutAsync` |
 | Wompi | Public key, private key, events secret, integrity secret | `TestConnectionAsync()`, which checks only the public key: say so. Test payment with `BuildCheckoutUrl` |
 | Nequi | Client ID, Client Secret, API key, merchant code, channel, header client id, service region, service version | `GetAccessTokenAsync()`: null means refused. Show "waiting for Nequi" while the last four are empty |
+| dLocal | Login, trans key, secret key | No credential check exists without a payment: say so. Test payment with `CreatePaymentAsync` in the sandbox |
 
 Show a tab only for the providers the project uses.
 

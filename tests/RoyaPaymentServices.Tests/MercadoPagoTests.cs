@@ -94,6 +94,33 @@ public class MercadoPagoTests
         Assert.Equal(new MpNotification(payment, user), MpNotification.Read(id, topic, body));
 
     [Fact]
+    public async Task A_checkout_can_carry_a_pending_page_an_idempotency_key_metadata_and_its_own_currency()
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"id":"p-1","init_point":"https://pay"}"""));
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("Dues", 350000, "order-7", "https://ok", "https://no")
+        {
+            PendingUrl = "https://wait",
+            IdempotencyKey = "key-7",
+            Metadata = new Dictionary<string, string> { ["unit_id"] = "u-1" },
+            Currency = "MXN"
+        }, "token");
+        var sent = http.Requests.Single();
+        var body = JsonDocument.Parse(sent.Body).RootElement;
+        Assert.Equal("https://wait", body.GetProperty("back_urls").GetProperty("pending").GetString());
+        Assert.Equal("https://no", body.GetProperty("back_urls").GetProperty("failure").GetString());
+        Assert.Equal("u-1", body.GetProperty("metadata").GetProperty("unit_id").GetString());
+        var item = body.GetProperty("items")[0];
+        Assert.Equal(("MXN", "order-7"), (item.GetProperty("currency_id").GetString(), item.GetProperty("id").GetString()));
+        Assert.Equal("key-7", sent.Headers["X-Idempotency-Key"]);
+
+        // Without them, the pending page is the failure page and the account's currency is used
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("x", 1, "r", "https://ok", "https://no"), "token");
+        var plain = JsonDocument.Parse(http.Requests.Last().Body).RootElement;
+        Assert.Equal("https://no", plain.GetProperty("back_urls").GetProperty("pending").GetString());
+        Assert.Equal("COP", plain.GetProperty("items")[0].GetProperty("currency_id").GetString());
+    }
+
+    [Fact]
     public async Task A_checkout_can_end_and_say_where_notifications_go()
     {
         var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"id":"p-1","init_point":"https://pay"}"""));
@@ -186,5 +213,12 @@ public class MercadoPagoTests
         Assert.False(MpSignature.IsValid(good, "r-1", "55", ""));
         Assert.False(MpSignature.IsValid("ts=1,v1=zz", "r-1", "55", "secret"));
         Assert.False(MpSignature.IsValid(null, "r-1", "55", "secret"));
+    }
+
+    [Fact]
+    public void An_id_with_letters_is_signed_in_lower_case()
+    {
+        // Made apart from this library: printf 'id:abc12;ts:1742505638683;' | openssl dgst -sha256 -hmac secret
+        Assert.True(MpSignature.IsValid("ts=1742505638683,v1=a6db0deb0ba1b1396aef347f01e41e805396b10800743a3e46c4fbe3125b0673", null, "ABC12", "secret"));
     }
 }

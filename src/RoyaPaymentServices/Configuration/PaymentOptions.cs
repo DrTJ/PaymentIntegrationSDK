@@ -1,3 +1,4 @@
+using RoyaPaymentServices.DLocal;
 using RoyaPaymentServices.MercadoPago;
 using RoyaPaymentServices.Nequi;
 using RoyaPaymentServices.Wompi;
@@ -23,10 +24,12 @@ public sealed class PaymentOptions
     public MercadoPagoSettings MercadoPago { get; set; } = new();
     public NequiSettings Nequi { get; set; } = new();
     public WompiSettings Wompi { get; set; } = new();
+    public DLocalSettings DLocal { get; set; } = new();
 
     public MercadoPagoCredentials ActiveMercadoPago => Environment == PaymentEnvironment.Production ? MercadoPago.Production : MercadoPago.Qa;
     public NequiCredentials ActiveNequi => Environment == PaymentEnvironment.Production ? Nequi.Production : Nequi.Qa;
     public WompiCredentials ActiveWompi => Environment == PaymentEnvironment.Production ? Wompi.Production : Wompi.Qa;
+    public DLocalCredentials ActiveDLocal => Environment == PaymentEnvironment.Production ? DLocal.Production : DLocal.Qa;
 
     /// <summary>
     /// What is wrong with the credentials in use, naming settings and never their values. A provider with nothing filled
@@ -80,6 +83,14 @@ public sealed class PaymentOptions
             }
         }
 
+        var dlocal = ActiveDLocal;
+        if (dlocal.Any)
+        {
+            Need("DLocal", nameof(dlocal.Login), dlocal.Login);
+            Need("DLocal", nameof(dlocal.TransKey), dlocal.TransKey);
+            Need("DLocal", nameof(dlocal.SecretKey), dlocal.SecretKey);
+        }
+
         return problems;
     }
 }
@@ -124,6 +135,28 @@ public sealed class WompiCredentials
     public WompiOptions ToOptions(PaymentEnvironment environment) => new()
     {
         PublicKey = PublicKey?.Trim() ?? "", PrivateKey = PrivateKey?.Trim() ?? "", EventsSecret = EventsSecret?.Trim() ?? "", IntegritySecret = IntegritySecret?.Trim() ?? "",
+        UseSandbox = environment != PaymentEnvironment.Production
+    };
+}
+
+public sealed class DLocalSettings
+{
+    public DLocalCredentials Qa { get; set; } = new();
+    public DLocalCredentials Production { get; set; } = new();
+}
+
+/// <summary>The keys of a dLocal merchant, from its dashboard. Sandbox and production have different ones.</summary>
+public sealed class DLocalCredentials
+{
+    public string? Login { get; set; }
+    public string? TransKey { get; set; }
+    public string? SecretKey { get; set; }
+
+    public bool Any => new[] { Login, TransKey, SecretKey }.Any(v => !string.IsNullOrWhiteSpace(v));
+
+    public DLocalOptions ToOptions(PaymentEnvironment environment) => new()
+    {
+        Login = Login?.Trim() ?? "", TransKey = TransKey?.Trim() ?? "", SecretKey = SecretKey?.Trim() ?? "",
         UseSandbox = environment != PaymentEnvironment.Production
     };
 }

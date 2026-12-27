@@ -53,4 +53,19 @@ public class ConfigurationTests
         // The example must stay empty of credentials.
         Assert.False(options.MercadoPago.Qa.Any || options.MercadoPago.Production.Any || options.Nequi.Qa.Any || options.Nequi.Production.Any || options.Wompi.Qa.Any || options.Wompi.Production.Any);
     }
+
+    [Fact]
+    public void DLocal_needs_all_three_keys_once_one_is_set()
+    {
+        var options = new PaymentOptions();
+        Assert.Empty(options.Problems());
+        options.DLocal.Qa.Login = "merchant-1";
+        Assert.Equal(new[] { "Payments:DLocal:Qa:TransKey is missing.", "Payments:DLocal:Qa:SecretKey is missing." }, options.Problems());
+        options.DLocal.Qa.TransKey = "t";
+        options.DLocal.Qa.SecretKey = "s";
+        Assert.Empty(options.Problems());
+        Assert.True(options.ActiveDLocal.ToOptions(options.Environment).UseSandbox);
+        options.Environment = PaymentEnvironment.Production;
+        Assert.False(options.DLocal.Production.ToOptions(options.Environment).UseSandbox);
+    }
 }

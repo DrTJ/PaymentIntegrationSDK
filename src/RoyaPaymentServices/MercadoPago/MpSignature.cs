@@ -26,7 +26,8 @@ public static class MpSignature
         }
         if (string.IsNullOrEmpty(timestamp) || string.IsNullOrEmpty(hash)) return false;
         var request = string.IsNullOrWhiteSpace(xRequestId) ? "" : $"request-id:{xRequestId.Trim()};";
-        var manifest = $"id:{queryDataId.Trim()};{request}ts:{timestamp};";
+        // Mercado Pago signs an id with letters in lower case
+        var manifest = $"id:{queryDataId.Trim().ToLowerInvariant()};{request}ts:{timestamp};";
         return Hex.Same(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(manifest)), hash);
     }
 }

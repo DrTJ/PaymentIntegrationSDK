@@ -74,15 +74,16 @@ public sealed class MercadoPagoClient
         {
             Items = new List<PreferenceItemRequest>
             {
-                new() { Title = request.Title, Quantity = 1, CurrencyId = _options.Currency, UnitPrice = request.Amount }
+                new() { Id = request.ExternalReference, Title = request.Title, Quantity = 1, CurrencyId = request.Currency ?? _options.Currency, UnitPrice = request.Amount }
             },
             ExternalReference = request.ExternalReference,
+            Metadata = request.Metadata is { Count: > 0 } metadata ? metadata.ToDictionary(m => m.Key, m => (object)m.Value) : null,
             Payer = request.PayerEmail is null ? null : new PreferencePayerRequest { Email = request.PayerEmail },
             NotificationUrl = request.NotificationUrl
         };
         if (!string.IsNullOrWhiteSpace(request.SuccessUrl))
         {
-            preference.BackUrls = new PreferenceBackUrlsRequest { Success = request.SuccessUrl, Failure = request.FailureUrl, Pending = request.FailureUrl };
+            preference.BackUrls = new PreferenceBackUrlsRequest { Success = request.SuccessUrl, Failure = request.FailureUrl, Pending = request.PendingUrl ?? request.FailureUrl };
             preference.AutoReturn = "approved";
         }
         if (request.ExpiresAt is { } end)
@@ -96,7 +97,9 @@ public sealed class MercadoPagoClient
 
         // The token goes with this one call. MercadoPagoConfig.AccessToken is shared by the whole process: with two
         // sellers charging at the same moment, one seller's payment could be created on the other's account.
-        var created = await Preferences().CreateAsync(preference, new RequestOptions { AccessToken = accessToken }, ct);
+        var options = new RequestOptions { AccessToken = accessToken };
+        if (!string.IsNullOrWhiteSpace(request.IdempotencyKey)) options.CustomHeaders.Add("X-Idempotency-Key", request.IdempotencyKey);
+        var created = await Preferences().CreateAsync(preference, options, ct);
         return new MpCheckoutResult(created.InitPoint, created.Id);
     }
 
