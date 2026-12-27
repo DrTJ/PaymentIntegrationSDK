@@ -9,6 +9,9 @@ Payment provider clients for .NET 8, shared by Roya Pajoohesh projects. The pack
 
 The library talks to providers and nothing else. Orders, receipts, databases and pages stay in each app.
 
+**Coding agents: read [AGENTS.md](https://github.com/DrTJ/PaymentIntegrationSDK/blob/main/AGENTS.md) first.** It has the
+questions to ask the owner, every method, the limits and the finish checklist.
+
 ## Install it
 
 The package is in GitHub Packages, which asks for a token even to read.
@@ -98,7 +101,8 @@ foreach (var problem in app.Services.GetRequiredService<PaymentClients>().Option
     app.Logger.LogWarning("Payments: {Problem}", problem);
 ```
 
-Then inject `PaymentClients` wherever you need it. An app that keeps credentials in its own encrypted table passes them
+Then inject `PaymentClients` wherever you need it. The other types are in `RoyaPaymentServices.MercadoPago` and
+`RoyaPaymentServices.Nequi`. An app that keeps credentials in its own encrypted table passes them
 itself: `clients.MercadoPago(options)`.
 
 ### 5. Take a payment with Mercado Pago
@@ -131,11 +135,13 @@ with your own record. Use the same method for the return page and the webhook:
 public async Task<bool> IsPaidAsync(PaymentClients clients, string paymentId, string token, string reference, decimal amount, CancellationToken ct)
 {
     var (payment, _) = await clients.MercadoPago().GetPaymentAsync(paymentId, token, ct);
-    return payment is { Approved: true } && payment.ExternalReference == reference && payment.Amount == amount;
+    return payment is { Approved: true } && payment.ExternalReference == reference && payment.Amount == amount
+        && payment.Currency == clients.Options.MercadoPago.Currency;
 }
 ```
 
-- **Return page:** Mercado Pago adds `payment_id` to the address.
+- **Return page:** Mercado Pago adds `payment_id` to the address. Customers with a pending payment arrive at `FailureUrl`,
+  so look the payment up there too.
 - **Webhook:** in the Mercado Pago panel, point payment notifications at a POST address of your app, and read them with
   `MpNotification`. Answer 200 quickly, and expect the same notification more than once.
 
@@ -170,7 +176,10 @@ public async Task<MpOAuthResult> ConnectAsync(PaymentClients clients, string cod
 }
 ```
 
-To keep a commission, set `MarketplaceFee` in the checkout.
+To keep a commission, set `MarketplaceFee` in the checkout. It is an amount, not a percentage.
+
+Sellers' tokens expire and the library does not renew them; see the limits in
+[AGENTS.md](https://github.com/DrTJ/PaymentIntegrationSDK/blob/main/AGENTS.md#5-limits).
 
 ### 8. Refund
 
@@ -184,7 +193,8 @@ public async Task<string?> RefundAsync(PaymentClients clients, string paymentId,
 }
 ```
 
-Use the token of the account that received the payment.
+Use the token of the account that received the payment. Every call is a new refund: if one fails without a clear answer,
+check the payment in Mercado Pago before trying again.
 
 ### 9. Test in QA
 
