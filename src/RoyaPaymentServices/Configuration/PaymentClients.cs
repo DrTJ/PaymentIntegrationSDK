@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using RoyaPaymentServices.DLocal;
 using RoyaPaymentServices.MercadoPago;
 using RoyaPaymentServices.Nequi;
 using RoyaPaymentServices.Wompi;
@@ -14,6 +15,7 @@ public sealed class PaymentClients
     public const string MercadoPagoHttpClient = "MercadoPago";
     public const string NequiHttpClient = "Nequi";
     public const string WompiHttpClient = "Wompi";
+    public const string DLocalHttpClient = "DLocal";
 
     private readonly IHttpClientFactory _http;
     private readonly NequiTokenCache _tokens;
@@ -39,4 +41,8 @@ public sealed class PaymentClients
     public WompiClient Wompi() => Wompi(Options.ActiveWompi.ToOptions(Options.Environment));
 
     public WompiClient Wompi(WompiOptions options) => new(_http.CreateClient(WompiHttpClient), options);
+
+    public DLocalClient DLocal() => DLocal(Options.ActiveDLocal.ToOptions(Options.Environment));
+
+    public DLocalClient DLocal(DLocalOptions options) => new(_http.CreateClient(DLocalHttpClient), options);
 }

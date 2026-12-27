@@ -7,6 +7,7 @@ Payment provider clients for .NET 8, shared by Roya Pajoohesh projects. The pack
 | Mercado Pago | Checkout Pro, seller connect (OAuth), refunds, payment lookup, webhooks and their signature, credential test | In use |
 | Wompi (Colombia) | Payment page (Web Checkout), transaction lookup, voids, signed events, credential test | Written from Wompi's documentation; not tried with a real account yet |
 | Nequi | Push payments, status, cancel, reverse | Needs merchant onboarding with Nequi Conecta; see [Nequi](#nequi) |
+| dLocal | Hosted payment page (redirect flow), payment lookup, full and partial refunds, signed notifications | Written from dLocal's documentation; not tried with a real account yet. See [dLocal](#dlocal) |
 
 The library talks to providers and nothing else. Orders, receipts, databases and pages stay in each app.
 
@@ -28,7 +29,7 @@ The package is in GitHub Packages, which asks for a token even to read.
 3. Add the package:
 
 ```bash
-dotnet add package RoyaPaymentServices --version 0.3.1
+dotnet add package RoyaPaymentServices --version 0.4.0
 ```
 
 In a GitHub Actions workflow of this account, no personal token is needed. Give the job `packages: read`, set
@@ -258,6 +259,28 @@ public async Task<bool> IsPaidWithWompiAsync(PaymentClients clients, string even
 - The customer returns with `id`, the transaction, in the address. Look it up the same way.
 - `VoidAsync` gives back a whole card payment. Other methods, and a part of a payment, only in Wompi's panel.
 
+## dLocal
+
+For payments across Latin America through dLocal's hosted page. Written from dLocal's documentation and tested with fake
+answers only: try it in dLocal's sandbox first. The sandbox only accepts requests from IP addresses registered with dLocal.
+
+```csharp
+var dlocal = clients.DLocal();
+var created = await dlocal.CreatePaymentAsync(new DLocalPaymentRequest(350000, "COP", "CO", order.Id.ToString(), payer.Name, payer.Email)
+{
+    NotificationUrl = "https://api.example.com/payments/dlocal",
+    CallbackUrl = "https://app.example.com/paid",
+    IdempotencyKey = order.Id.ToString("N")
+});
+if (created.Success) return Redirect(created.Payment!.RedirectUrl!);
+```
+
+- Settings: `Payments:DLocal:Qa:Login`, `TransKey` and `SecretKey`, and the same under `Production`.
+- A notification is real only if `dlocal.IsValidNotification(authorizationHeader, xDateHeader, rawBody)` is true. Then look the
+  payment up with `GetPaymentAsync` and compare the amount and `OrderId` with your record. Only `PAID` means paid.
+- `RefundAsync(paymentId, amount, currency, idempotencyKey)` gives back all or a part. `PENDING` is normal for cash and bank
+  transfers: the result comes later by notification.
+
 ## Nequi
 
 Nequi Conecta gives these values during onboarding. Until then, these parts are assumptions and must be confirmed in QA:
@@ -302,6 +325,14 @@ provider.
 To publish, run the **Publish** workflow from the Actions tab. It puts the package in GitHub Packages.
 
 ## Changes
+
+### 0.4.0
+
+- dLocal: `DLocalClient` with `CreatePaymentAsync` (hosted page), `GetPaymentAsync`, `RefundAsync` and `IsValidNotification`;
+  `DLocalSignature`; settings under `Payments:DLocal`; `PaymentClients.DLocal()`.
+- Mercado Pago checkout: optional `PendingUrl`, `IdempotencyKey`, `Metadata` and `Currency` on `MpCheckoutRequest`. Without
+  them nothing changes.
+- `MpSignature.IsValid` lowers an id with letters before checking it, as Mercado Pago signs it.
 
 ### 0.3.1
 

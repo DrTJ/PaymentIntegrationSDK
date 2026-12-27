@@ -25,7 +25,7 @@ Ask only what the project does not answer. Do not guess these.
 
 | Question | Why it matters |
 |---|---|
-| Which provider: Mercado Pago, Wompi, Nequi or several? | Wompi is only for Colombia. Nequi is not ready without onboarding; see [Limits](#5-limits) |
+| Which provider: Mercado Pago, Wompi, Nequi, dLocal or several? | Wompi is only for Colombia. Nequi is not ready without onboarding. dLocal is untested with a real account; see [Limits](#5-limits) |
 | Which country is the Mercado Pago account in? | It decides `Currency`: COP, ARS, BRL, MXN, CLP, PEN or UYU. A wrong one makes checkout fail |
 | Who receives the money: the app, or each seller in their own account? | It decides which token every call uses, and whether sellers must connect |
 | If sellers receive it, does the app keep a commission? How much? | `MarketplaceFee`, an amount of money and not a percentage |
@@ -56,7 +56,7 @@ command or setting name. To see whether settings are missing, call `Options.Prob
 ## 4. What the library offers
 
 Namespaces: `RoyaPaymentServices.Configuration`, `RoyaPaymentServices.MercadoPago`, `RoyaPaymentServices.Wompi`,
-`RoyaPaymentServices.Nequi`. Every
+`RoyaPaymentServices.Nequi`, `RoyaPaymentServices.DLocal`. Every
 async method also takes an optional `CancellationToken` last.
 
 ### Getting a client
@@ -66,7 +66,7 @@ async method also takes an optional `CancellationToken` last.
 | `services.AddRoyaPaymentServices(configuration)` | Registers `PaymentClients` as a singleton and reads the `Payments` section |
 | `clients.Options.Problems()` | The settings that are missing, by name. A provider with nothing filled in is off and is not listed |
 | `clients.Options.ActiveMercadoPago.AccessToken` | The app's own token for the current environment. Can be null |
-| `clients.MercadoPago()`, `clients.Wompi()`, `clients.Nequi()` | A client with the credentials of the current environment |
+| `clients.MercadoPago()`, `clients.Wompi()`, `clients.Nequi()`, `clients.DLocal()` | A client with the credentials of the current environment |
 | `clients.MercadoPago(new MercadoPagoOptions { ... })`, `clients.Wompi(new WompiOptions { ... })`, `clients.Nequi(new NequiOptions { ... })` | A client with credentials the app keeps itself. **Set `Currency`** for Mercado Pago: here its default is ARS, not COP. **Set `UseSandbox`** for Wompi and Nequi |
 
 ### Mercado Pago
@@ -86,7 +86,8 @@ async method also takes an optional `CancellationToken` last.
 | `MercadoPagoClient.CurrencyForSite(siteId)` | The currency of a country, such as `MCO` → `COP` | Null when unknown |
 
 - `MpCheckoutRequest(Title, Amount, ExternalReference, SuccessUrl, FailureUrl, PayerEmail?, MarketplaceFee?)`, and the optional
-  `ExpiresAt`, `NotificationUrl` and `ExcludedPaymentTypes`. Whole amounts are sent as 35000, not 35000.0. The library never
+  `ExpiresAt`, `NotificationUrl`, `ExcludedPaymentTypes`, `PendingUrl` (else `FailureUrl`), `IdempotencyKey`, `Metadata` and
+  `Currency` (else the client's). Whole amounts are sent as 35000, not 35000.0. The library never
   rounds: in a country without cents, round the total in the app first
 - `MpPaymentDetails(PaymentId, Status, Amount, Currency, ExternalReference)`, and `Approved`, `RefundedAmount`, `Method`
 - `MpNotification.Read(queryId, queryTopic, body)` gives `PaymentId` and `UserId`, the account the payment belongs to.
@@ -107,6 +108,19 @@ async method also takes an optional `CancellationToken` last.
 - `WompiTransaction(Id, Status, Amount, Currency, Reference, Method)`, and `Approved`, `Voided`. Amounts are in pesos.
 - `WompiEvent.Read(body, eventsSecret)` gives `Name` and `TransactionId`, or null when Wompi did not sign it. Use the body
   exactly as it came in.
+
+### dLocal
+
+| Method of `DLocalClient` | Returns | When it fails |
+|---|---|---|
+| `CreatePaymentAsync(DLocalPaymentRequest)` | `DLocalPaymentResult(Success, Payment, StatusCode, Error)` and `Refused`; the page is `Payment.RedirectUrl` | Does not throw. Neither `Success` nor `Refused`: look the payment up before trying again |
+| `GetPaymentAsync(paymentId)` | `(DLocalPayment? Payment, HttpStatusCode? StatusCode)` | `Payment` is null; throws if there is no connection |
+| `RefundAsync(paymentId, amount, currency, idempotencyKey, notificationUrl?)` | `DLocalRefundResult(RefundId, Status, StatusCode, Error)` with `Success` and `Refused` | Does not throw. Neither: send it again with the same key |
+| `IsValidNotification(authorization, xDate, body)` | Whether dLocal signed it | False |
+
+- `DLocalPaymentRequest(Amount, Currency, Country, OrderId, PayerName, PayerEmail)`, and the optional `PayerDocument`,
+  `NotificationUrl`, `CallbackUrl`, `PaymentMethodId`, `Description` and `IdempotencyKey` (42 characters at most).
+- `DLocalPayment(Id, Status, Amount, Currency, OrderId)`, and `StatusDetail`, `RedirectUrl`, `Paid`. Only `PAID` means paid.
 
 ### Nequi
 
@@ -149,6 +163,8 @@ The library does **not** do these. Handle them in the app, or tell the owner.
   look the payment up and not say it failed.
 - **More than one line per checkout.** Send one title and the total.
 - **Other Mercado Pago products**, such as subscriptions, card forms and terminals.
+- **dLocal with real keys.** It was written from the documentation and tested with fake answers. Its sandbox only accepts
+  registered IP addresses. Try it in QA first.
 - **Nequi in production.** Its server addresses and the messages for status, cancel and reverse are assumptions until
   Nequi Conecta confirms them. Do not go live with Nequi before testing all of them in QA with real merchant values.
 
