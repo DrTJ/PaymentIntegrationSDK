@@ -7,7 +7,7 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <PackageId>RoyaPaymentServices</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Authors>Roya Pajoohesh</Authors>
     <Description>Reusable, app-agnostic payment gateway clients (Mercado Pago, Wompi, Nequi) shared across Roya Pajoohesh projects.</Description>
     <PackageProjectUrl>https://github.com/DrTJ/PaymentIntegrationSDK</PackageProjectUrl>

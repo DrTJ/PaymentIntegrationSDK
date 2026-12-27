@@ -122,7 +122,7 @@ public sealed class MercadoPagoClient
         {
             using var request = Authorized(HttpMethod.Post, "/v1/payments/" + Uri.EscapeDataString(paymentId) + "/refunds", accessToken);
             request.Headers.Add("X-Idempotency-Key", idempotencyKey);
-            request.Content = new StringContent(JsonSerializer.Serialize(new { amount }), Encoding.UTF8, "application/json");
+            request.Content = new StringContent(JsonSerializer.Serialize(new { amount = PlainAmounts.Of(amount) }), Encoding.UTF8, "application/json");
             using var response = await _http.SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
             if (!response.IsSuccessStatusCode) return new MpRefundResult(null, response.StatusCode, body);
@@ -142,7 +142,7 @@ public sealed class MercadoPagoClient
         {
             using var request = Authorized(HttpMethod.Post, "/v1/payments/" + Uri.EscapeDataString(paymentId) + "/refunds", accessToken);
             request.Headers.Add("X-Idempotency-Key", Guid.NewGuid().ToString());
-            request.Content = new StringContent(JsonSerializer.Serialize(new { amount }), Encoding.UTF8, "application/json");
+            request.Content = new StringContent(JsonSerializer.Serialize(new { amount = PlainAmounts.Of(amount) }), Encoding.UTF8, "application/json");
             using var response = await _http.SendAsync(request, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
             if (!response.IsSuccessStatusCode) return (null, $"mp_refund_failed: HTTP {response.StatusCode}: {body}");
@@ -282,7 +282,7 @@ public sealed class MercadoPagoClient
     private static MpOAuthResult OAuthFailed(string error) => new(false, null, null, null, error);
 
     // Through the app's own HttpClient, so its timeout, logs and tests apply here too
-    private PreferenceClient Preferences() => new(new DefaultHttpClient(_http));
+    private PreferenceClient Preferences() => new(new DefaultHttpClient(_http), new PlainAmounts());
 
     private static MpPaymentDetails Details(JsonElement root, string paymentId) =>
         new(Text(root, "id") ?? paymentId, Text(root, "status"), Number(root, "transaction_amount"), Text(root, "currency_id"), Text(root, "external_reference"))

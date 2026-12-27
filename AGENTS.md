@@ -86,7 +86,8 @@ async method also takes an optional `CancellationToken` last.
 | `MercadoPagoClient.CurrencyForSite(siteId)` | The currency of a country, such as `MCO` → `COP` | Null when unknown |
 
 - `MpCheckoutRequest(Title, Amount, ExternalReference, SuccessUrl, FailureUrl, PayerEmail?, MarketplaceFee?)`, and the optional
-  `ExpiresAt`, `NotificationUrl` and `ExcludedPaymentTypes`
+  `ExpiresAt`, `NotificationUrl` and `ExcludedPaymentTypes`. Whole amounts are sent as 35000, not 35000.0. The library never
+  rounds: in a country without cents, round the total in the app first
 - `MpPaymentDetails(PaymentId, Status, Amount, Currency, ExternalReference)`, and `Approved`, `RefundedAmount`, `Method`
 - `MpNotification.Read(queryId, queryTopic, body)` gives `PaymentId` and `UserId`, the account the payment belongs to.
   Both can be null.
