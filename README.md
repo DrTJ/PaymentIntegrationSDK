@@ -28,7 +28,7 @@ The package is in GitHub Packages, which asks for a token even to read.
 3. Add the package:
 
 ```bash
-dotnet add package RoyaPaymentServices --version 0.3.0
+dotnet add package RoyaPaymentServices --version 0.3.1
 ```
 
 In a GitHub Actions workflow of this account, no personal token is needed. Give the job `packages: read`, set
@@ -303,7 +303,7 @@ To publish, run the **Publish** workflow from the Actions tab. It puts the packa
 
 ## Changes
 
-### 0.3.1 (not published yet)
+### 0.3.1
 
 - Mercado Pago gets whole amounts without decimals (35000, not 35000.0), as countries without cents expect. Amounts with
   cents stay as they are: round them in your own app if the country has none.
