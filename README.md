@@ -9,6 +9,27 @@ Payment provider clients for .NET 8, shared by Roya Pajoohesh projects. The pack
 
 The library talks to providers and nothing else. Orders, receipts, databases and pages stay in each app.
 
+## Install it
+
+The package is in GitHub Packages, which asks for a token even to read.
+
+1. Copy [`nuget.config.example`](nuget.config.example) to the project's root folder as `nuget.config`. If the project
+   already has one, add the `github-drtj` parts to it.
+2. Set the environment variable `GITHUB_PACKAGES_TOKEN` to a GitHub personal access token (classic) that has only the
+   `read:packages` permission. Never write the token in a file of the project.
+3. Add the package:
+
+```bash
+dotnet add package RoyaPaymentServices --version 0.2.0
+```
+
+In a GitHub Actions workflow of this account, no personal token is needed. Give the job `packages: read`, set
+`GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}` and, if the package is private, allow that repository in the
+package's settings under **Manage Actions access**.
+
+**For coding agents:** add the package as above and do not copy this source into a project. Fix the library here, raise
+its version and publish it. If the restore fails with 401 or 403, the token is missing: ask the owner for it.
+
 ## Use it
 
 ```csharp
@@ -92,10 +113,7 @@ dotnet pack src/RoyaPaymentServices -c Release -o artifacts
 Raise `Version` in `src/RoyaPaymentServices/RoyaPaymentServices.csproj` for every release. The tests never contact a
 provider.
 
-To publish to nuget.org, run the **Publish** workflow from the Actions tab. It uses
-[Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing), so no key is stored. nuget.org needs
-a policy once: repository owner `DrTJ`, repository `PaymentIntegrationSDK`, workflow file `publish.yml`. A published
-version can be hidden but never replaced or deleted.
+To publish, run the **Publish** workflow from the Actions tab. It puts the package in GitHub Packages.
 
 ## Changes
 

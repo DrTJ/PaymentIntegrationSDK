@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" protocolVersion="3" />
+    <add key="github-drtj" value="https://nuget.pkg.github.com/DrTJ/index.json" />
+  </packageSources>
+  <!-- RoyaPaymentServices comes only from our feed, so nobody can slip in a package of the same name elsewhere. -->
+  <packageSourceMapping>
+    <packageSource key="nuget.org">
+      <package pattern="*" />
+    </packageSource>
+    <packageSource key="github-drtj">
+      <package pattern="RoyaPaymentServices" />
+    </packageSource>
+  </packageSourceMapping>
+  <packageSourceCredentials>
+    <github-drtj>
+      <add key="Username" value="DrTJ" />
+      <!-- Read from the environment. Never write the token here. -->
+      <add key="ClearTextPassword" value="%GITHUB_PACKAGES_TOKEN%" />
+    </github-drtj>
+  </packageSourceCredentials>
+</configuration>
