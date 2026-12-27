@@ -10,7 +10,7 @@ If you are here to change the library itself, go to [Changing this library](#cha
 Answer these yourself before asking anyone:
 
 - Is it .NET 8 or later? The library does not support older versions.
-- Does it already take payments, or call Mercado Pago or Nequi directly? Replace that code; do not run both.
+- Does it already take payments, or call Mercado Pago, Wompi or Nequi directly? Replace that code; do not run both.
 - Where are orders or bookings stored, and what is their unique id? That id is the payment reference.
 - Where does the project keep secrets, and how is it deployed?
 - Does `nuget.config` already exist? Merge into it; do not overwrite it.
@@ -21,7 +21,7 @@ Ask only what the project does not answer. Do not guess these.
 
 | Question | Why it matters |
 |---|---|
-| Which provider: Mercado Pago, Nequi or both? | Nequi is not ready without onboarding; see [Limits](#5-limits) |
+| Which provider: Mercado Pago, Wompi, Nequi or several? | Wompi is only for Colombia. Nequi is not ready without onboarding; see [Limits](#5-limits) |
 | Which country is the Mercado Pago account in? | It decides `Currency`: COP, ARS, BRL, MXN, CLP, PEN or UYU. A wrong one makes checkout fail |
 | Who receives the money: the app, or each seller in their own account? | It decides which token every call uses, and whether sellers must connect |
 | If sellers receive it, does the app keep a commission? How much? | `MarketplaceFee`, an amount of money and not a percentage |
@@ -49,7 +49,8 @@ command or setting name. To see whether settings are missing, call `Options.Prob
 
 ## 4. What the library offers
 
-Namespaces: `RoyaPaymentServices.Configuration`, `RoyaPaymentServices.MercadoPago`, `RoyaPaymentServices.Nequi`. Every
+Namespaces: `RoyaPaymentServices.Configuration`, `RoyaPaymentServices.MercadoPago`, `RoyaPaymentServices.Wompi`,
+`RoyaPaymentServices.Nequi`. Every
 async method also takes an optional `CancellationToken` last.
 
 ### Getting a client
@@ -59,26 +60,46 @@ async method also takes an optional `CancellationToken` last.
 | `services.AddRoyaPaymentServices(configuration)` | Registers `PaymentClients` as a singleton and reads the `Payments` section |
 | `clients.Options.Problems()` | The settings that are missing, by name. A provider with nothing filled in is off and is not listed |
 | `clients.Options.ActiveMercadoPago.AccessToken` | The app's own token for the current environment. Can be null |
-| `clients.MercadoPago()`, `clients.Nequi()` | A client with the credentials of the current environment |
-| `clients.MercadoPago(new MercadoPagoOptions { ... })`, `clients.Nequi(new NequiOptions { ... })` | A client with credentials the app keeps itself. **Set `Currency`**: here its default is ARS, not COP |
+| `clients.MercadoPago()`, `clients.Wompi()`, `clients.Nequi()` | A client with the credentials of the current environment |
+| `clients.MercadoPago(new MercadoPagoOptions { ... })`, `clients.Wompi(new WompiOptions { ... })`, `clients.Nequi(new NequiOptions { ... })` | A client with credentials the app keeps itself. **Set `Currency`** for Mercado Pago: here its default is ARS, not COP. **Set `UseSandbox`** for Wompi and Nequi |
 
 ### Mercado Pago
 
 | Method of `MercadoPagoClient` | Returns | When it fails |
 |---|---|---|
-| `CreateCheckoutAsync(MpCheckoutRequest, accessToken)` | `MpCheckoutResult(RedirectUrl, PreferenceId)` | Throws |
+| `CreateCheckoutAsync(MpCheckoutRequest, accessToken)` | `MpCheckoutResult(RedirectUrl, PreferenceId)` | Throws `MercadoPagoApiException` for a refusal and `MercadoPagoException` without a connection. Neither is a kind of the other: catch both |
+| `CloseCheckoutAsync(preferenceId, accessToken)` | Nothing. The page takes no more payments | Throws, like the one above |
 | `GetPaymentAsync(paymentId, accessToken)` | `(MpPaymentDetails? Payment, HttpStatusCode? StatusCode)` | `Payment` is null and `StatusCode` says why; throws if there is no connection |
 | `TryGetPaymentAsync(paymentId, accessToken)` | `MpPaymentLookup?`, without the amount. Prefer `GetPaymentAsync` | Null |
-| `CreateRefundAsync(paymentId, amount, accessToken)` | `(string? RefundId, string? Error)` | `Error` is set; does not throw |
+| `FindPaymentsAsync(externalReference, accessToken)` | `(IReadOnlyList<MpPaymentDetails>? Payments, HttpStatusCode StatusCode)`, newest first | `Payments` is null; throws if there is no connection |
+| `RefundAsync(paymentId, amount, accessToken, idempotencyKey)` | `MpRefundResult(RefundId, StatusCode, Error)` with `Success` and `Refused` | Does not throw. Neither `Success` nor `Refused`: send it again with the same key |
+| `CreateRefundAsync(paymentId, amount, accessToken)`, older | `(string? RefundId, string? Error)` | `Error` is set; does not throw |
 | `BuildAuthorizeUrl(state, redirectUri)` | The page where a seller connects | Null when `ClientId` or `ClientSecret` is missing |
 | `ExchangeCodeAsync(code, redirectUri)` | `MpOAuthResult(Success, MercadoPagoUserId, AccessToken, RefreshToken, Error)` | `Success` is false |
 | `TestConnectionAsync(accessToken)` | `MpConnectionTest`: `Token` and `Client` are `NotSet`, `Works`, `Refused` or `Unreachable`; also `CurrencyMismatch` | Does not throw for a refused or unreachable provider |
 | `MercadoPagoClient.CurrencyForSite(siteId)` | The currency of a country, such as `MCO` → `COP` | Null when unknown |
 
-- `MpCheckoutRequest(Title, Amount, ExternalReference, SuccessUrl, FailureUrl, PayerEmail?, MarketplaceFee?)`
-- `MpPaymentDetails(PaymentId, Status, Amount, Currency, ExternalReference)`, and `Approved`
+- `MpCheckoutRequest(Title, Amount, ExternalReference, SuccessUrl, FailureUrl, PayerEmail?, MarketplaceFee?)`, and the optional
+  `ExpiresAt`, `NotificationUrl` and `ExcludedPaymentTypes`
+- `MpPaymentDetails(PaymentId, Status, Amount, Currency, ExternalReference)`, and `Approved`, `RefundedAmount`, `Method`
 - `MpNotification.Read(queryId, queryTopic, body)` gives `PaymentId` and `UserId`, the account the payment belongs to.
   Both can be null.
+- `MpSignature.IsValid(xSignature, xRequestId, queryDataId, webhookSecret)` says whether Mercado Pago sent it. Use `data.id`
+  from the address, not from the body. The secret is not one of the settings: the app keeps it.
+
+### Wompi
+
+| Method of `WompiClient` | Returns | When it fails |
+|---|---|---|
+| `BuildCheckoutUrl(WompiCheckoutRequest)` | The address of the payment page. Nothing is sent | Throws for a missing key or an amount with more than two decimals |
+| `GetTransactionAsync(transactionId)` | `(WompiTransaction? Transaction, HttpStatusCode? StatusCode)` | `Transaction` is null; throws if there is no connection |
+| `VoidAsync(transactionId)` | `WompiVoidResult(Success, StatusCode, Error)` and `Refused` | Does not throw. Not certain: read the transaction |
+| `TestConnectionAsync()` | `WompiConnectionTest(PublicKey, MerchantName)`. Only the public key can be checked | Does not throw |
+
+- `WompiCheckoutRequest(Reference, Amount, ExpiresAt?, RedirectUrl?)`. A new reference for every try.
+- `WompiTransaction(Id, Status, Amount, Currency, Reference, Method)`, and `Approved`, `Voided`. Amounts are in pesos.
+- `WompiEvent.Read(body, eventsSecret)` gives `Name` and `TransactionId`, or null when Wompi did not sign it. Use the body
+  exactly as it came in.
 
 ### Nequi
 
@@ -105,13 +126,18 @@ The library does **not** do these. Handle them in the app, or tell the owner.
 - **Refreshing seller tokens.** A seller's token expires, and the library saves neither its expiry date nor renews it. The
   app must renew it with Mercado Pago's `/oauth/token` and `refresh_token`, or ask the seller to connect again. When a
   seller's lookup answers 401, this is the likely cause.
-- **Checking the webhook signature.** `MpNotification` does not check Mercado Pago's `x-signature`. Rule 3 is what keeps
-  a false notification from marking an order paid.
-- **Setting the webhook address.** It is not sent with the checkout. Set it in the Mercado Pago panel, for payments only.
+- **Checking the webhook signature by itself.** `MpNotification` does not do it: call `MpSignature` first. Rule 3 is still
+  what keeps a false notification from marking an order paid.
+- **Setting the webhook address.** Send `NotificationUrl` with the checkout, or set it in the Mercado Pago panel, for
+  payments only. Wompi's is only set in its panel.
+- **Finding a Wompi payment by reference.** Wompi does not document a search. The transaction id comes with the event or
+  with the customer who returns.
+- **Refunding a part with Wompi**, or anything that was not a card. Do it in Wompi's panel.
+- **Wompi with real keys.** It was written from the documentation and tested with fake answers. Try it in QA first.
 - **`merchant_order` notifications.** `Read` lets them through, but the id is an order's and not a payment's, so
   `GetPaymentAsync` does not find it. Answer 200 and wait for the payment notification.
-- **Retrying a refund safely.** Every call to `CreateRefundAsync` is a new refund. If it fails without a clear answer,
-  check the payment in Mercado Pago before calling again, or the customer could be refunded twice.
+- **Retrying `CreateRefundAsync`.** Every call is a new refund, so a retry could refund the customer twice. Use
+  `RefundAsync`.
 - **A page for pending payments.** Mercado Pago sends the customer to `FailureUrl` for pending ones too. That page must
   look the payment up and not say it failed.
 - **More than one line per checkout.** Send one title and the total.

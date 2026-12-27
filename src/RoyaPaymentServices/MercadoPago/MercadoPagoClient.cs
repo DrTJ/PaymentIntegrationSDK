@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using MercadoPago.Client;
 using MercadoPago.Client.Preference;
+using DefaultHttpClient = MercadoPago.Http.DefaultHttpClient;
 
 namespace RoyaPaymentServices.MercadoPago;
 
@@ -77,23 +78,64 @@ public sealed class MercadoPagoClient
             },
             ExternalReference = request.ExternalReference,
             Payer = request.PayerEmail is null ? null : new PreferencePayerRequest { Email = request.PayerEmail },
-            BackUrls = new PreferenceBackUrlsRequest
-            {
-                Success = request.SuccessUrl,
-                Failure = request.FailureUrl,
-                Pending = request.FailureUrl
-            },
-            AutoReturn = "approved"
+            NotificationUrl = request.NotificationUrl
         };
+        if (!string.IsNullOrWhiteSpace(request.SuccessUrl))
+        {
+            preference.BackUrls = new PreferenceBackUrlsRequest { Success = request.SuccessUrl, Failure = request.FailureUrl, Pending = request.FailureUrl };
+            preference.AutoReturn = "approved";
+        }
+        if (request.ExpiresAt is { } end)
+        {
+            preference.Expires = true;
+            preference.ExpirationDateTo = end.UtcDateTime;
+        }
+        if (request.ExcludedPaymentTypes is { Count: > 0 } excluded)
+            preference.PaymentMethods = new PreferencePaymentMethodsRequest { ExcludedPaymentTypes = excluded.Select(x => new PreferencePaymentTypeRequest { Id = x }).ToList() };
         if (request.MarketplaceFee > 0) preference.MarketplaceFee = request.MarketplaceFee;
 
         // The token goes with this one call. MercadoPagoConfig.AccessToken is shared by the whole process: with two
         // sellers charging at the same moment, one seller's payment could be created on the other's account.
-        var created = await new PreferenceClient().CreateAsync(preference, new RequestOptions { AccessToken = accessToken }, ct);
+        var created = await Preferences().CreateAsync(preference, new RequestOptions { AccessToken = accessToken }, ct);
         return new MpCheckoutResult(created.InitPoint, created.Id);
     }
 
-    /// <summary>Creates a refund for a captured payment.</summary>
+    /// <summary>
+    /// Closes a checkout page before its time. A payment that is already on its way can still arrive, so keep reading
+    /// notifications. Throws when Mercado Pago refuses or cannot be reached.
+    /// </summary>
+    public async Task CloseCheckoutAsync(string preferenceId, string accessToken, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
+        await Preferences().UpdateAsync(preferenceId, new PreferenceRequest { Expires = true, ExpirationDateTo = DateTime.UtcNow.AddMinutes(-1) }, new RequestOptions { AccessToken = accessToken }, ct);
+    }
+
+    /// <summary>
+    /// Gives money back, all or a part. <paramref name="idempotencyKey"/> makes it safe to send again: the same key gives
+    /// the money back once. Save the key with the refund before calling, and use a new one only for another refund.
+    /// </summary>
+    public async Task<MpRefundResult> RefundAsync(string paymentId, decimal amount, string accessToken, string idempotencyKey, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
+        try
+        {
+            using var request = Authorized(HttpMethod.Post, "/v1/payments/" + Uri.EscapeDataString(paymentId) + "/refunds", accessToken);
+            request.Headers.Add("X-Idempotency-Key", idempotencyKey);
+            request.Content = new StringContent(JsonSerializer.Serialize(new { amount }), Encoding.UTF8, "application/json");
+            using var response = await _http.SendAsync(request, ct);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode) return new MpRefundResult(null, response.StatusCode, body);
+            using var doc = JsonDocument.Parse(body);
+            return new MpRefundResult(Text(doc.RootElement, "id") ?? paymentId + "-refund", response.StatusCode, null);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is TaskCanceledException && !ct.IsCancellationRequested)
+        {
+            return new MpRefundResult(null, null, ex.Message);
+        }
+    }
+
+    /// <summary>Creates a refund for a captured payment. Every call is a new refund; prefer <see cref="RefundAsync"/>.</summary>
     public async Task<(string? RefundId, string? Error)> CreateRefundAsync(string paymentId, decimal amount, string accessToken, CancellationToken ct = default)
     {
         try
@@ -142,12 +184,27 @@ public sealed class MercadoPagoClient
         if (!response.IsSuccessStatusCode) return (null, response.StatusCode);
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-        var root = doc.RootElement;
-        var amount = root.TryGetProperty("transaction_amount", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var parsed)
-            ? parsed
-            : 0m;
-        return (new MpPaymentDetails(Text(root, "id") ?? paymentId, Text(root, "status"), amount, Text(root, "currency_id"), Text(root, "external_reference")),
-            response.StatusCode);
+        return (Details(doc.RootElement, paymentId), response.StatusCode);
+    }
+
+    /// <summary>
+    /// Every payment with your reference, newest first. Finds one whose notification got lost, and more than one when
+    /// a customer tried again on the same page. <c>Payments</c> is null when Mercado Pago answers with an error.
+    /// </summary>
+    public async Task<(IReadOnlyList<MpPaymentDetails>? Payments, HttpStatusCode StatusCode)> FindPaymentsAsync(string externalReference, string accessToken, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(externalReference);
+        ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
+        using var request = Authorized(HttpMethod.Get, "/v1/payments/search?sort=date_created&criteria=desc&external_reference=" + Uri.EscapeDataString(externalReference), accessToken);
+        using var response = await _http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode) return (null, response.StatusCode);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var found = new List<MpPaymentDetails>();
+        if (doc.RootElement.TryGetProperty("results", out var results) && results.ValueKind == JsonValueKind.Array)
+            foreach (var item in results.EnumerateArray())
+                if (Text(item, "id") is { } id) found.Add(Details(item, id));
+        return (found, response.StatusCode);
     }
 
     /// <summary>
@@ -223,6 +280,19 @@ public sealed class MercadoPagoClient
     };
 
     private static MpOAuthResult OAuthFailed(string error) => new(false, null, null, null, error);
+
+    // Through the app's own HttpClient, so its timeout, logs and tests apply here too
+    private PreferenceClient Preferences() => new(new DefaultHttpClient(_http));
+
+    private static MpPaymentDetails Details(JsonElement root, string paymentId) =>
+        new(Text(root, "id") ?? paymentId, Text(root, "status"), Number(root, "transaction_amount"), Text(root, "currency_id"), Text(root, "external_reference"))
+        {
+            RefundedAmount = Number(root, "transaction_amount_refunded"),
+            Method = Text(root, "payment_method_id")
+        };
+
+    private static decimal Number(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var parsed) ? parsed : 0m;
 
     private static HttpRequestMessage Authorized(HttpMethod method, string path, string accessToken)
     {

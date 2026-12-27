@@ -4,7 +4,8 @@ Payment provider clients for .NET 8, shared by Roya Pajoohesh projects. The pack
 
 | Provider | What it does | State |
 |---|---|---|
-| Mercado Pago | Checkout Pro, seller connect (OAuth), refunds, payment lookup, webhook reading, credential test | In use |
+| Mercado Pago | Checkout Pro, seller connect (OAuth), refunds, payment lookup, webhooks and their signature, credential test | In use |
+| Wompi (Colombia) | Payment page (Web Checkout), transaction lookup, voids, signed events, credential test | Written from Wompi's documentation; not tried with a real account yet |
 | Nequi | Push payments, status, cancel, reverse | Needs merchant onboarding with Nequi Conecta; see [Nequi](#nequi) |
 
 The library talks to providers and nothing else. Orders, receipts, databases and pages stay in each app.
@@ -23,7 +24,7 @@ The package is in GitHub Packages, which asks for a token even to read.
 3. Add the package:
 
 ```bash
-dotnet add package RoyaPaymentServices --version 0.2.0
+dotnet add package RoyaPaymentServices --version 0.3.0
 ```
 
 In a GitHub Actions workflow of this account, no personal token is needed. Give the job `packages: read`, set
@@ -74,6 +75,13 @@ Payments__MercadoPago__Production__AccessToken=...
 They come from your application in the Mercado Pago developer panel, which keeps test and production credentials apart.
 `Payments:MercadoPago:Currency` must be the currency of the account's country.
 
+| Setting, under `Payments:Wompi:Qa` or `:Production` | How it starts, in QA and production |
+|---|---|
+| `PublicKey` | `pub_test_`, `pub_prod_` |
+| `PrivateKey` | `prv_test_`, `prv_prod_` |
+| `EventsSecret` | `test_events_`, `prod_events_` |
+| `IntegritySecret` | `test_integrity_`, `prod_integrity_` |
+
 | Setting, under `Payments:Nequi:Qa` or `:Production` | What it is |
 |---|---|
 | `ClientId`, `ClientSecret` | OAuth credentials |
@@ -101,8 +109,8 @@ foreach (var problem in app.Services.GetRequiredService<PaymentClients>().Option
     app.Logger.LogWarning("Payments: {Problem}", problem);
 ```
 
-Then inject `PaymentClients` wherever you need it. The other types are in `RoyaPaymentServices.MercadoPago` and
-`RoyaPaymentServices.Nequi`. An app that keeps credentials in its own encrypted table passes them
+Then inject `PaymentClients` wherever you need it. The other types are in `RoyaPaymentServices.MercadoPago`,
+`RoyaPaymentServices.Wompi` and `RoyaPaymentServices.Nequi`. An app that keeps credentials in its own encrypted table passes them
 itself: `clients.MercadoPago(options)`.
 
 ### 5. Take a payment with Mercado Pago
@@ -124,6 +132,9 @@ public async Task<string> StartAsync(PaymentClients clients, string reference, d
     return checkout.RedirectUrl;
 }
 ```
+
+For an order that cannot wait, `MpCheckoutRequest` also takes `ExpiresAt`, `NotificationUrl` and `ExcludedPaymentTypes`
+(`ticket` and `atm` are cash, which can take days). `CloseCheckoutAsync` closes the page early.
 
 ### 6. Confirm it
 
@@ -159,6 +170,17 @@ app.MapPost("/payments/webhook", async (HttpRequest request, string? topic, stri
 });
 ```
 
+Check the signature too, with the webhook secret of the panel. It keeps strangers from making your app ask Mercado Pago
+again and again; the lookup above is still what decides:
+
+<!-- sample: signature -->
+```csharp
+static bool IsFromMercadoPago(HttpRequest request, string webhookSecret) =>
+    MpSignature.IsValid(request.Headers["x-signature"], request.Headers["x-request-id"], request.Query["data.id"], webhookSecret);
+```
+
+If a notification may have been lost, `FindPaymentsAsync(reference, token)` lists the payments with your reference.
+
 Mark the record paid only once, even if the return page and the webhook arrive together.
 
 ### 7. Let sellers connect their accounts (optional)
@@ -185,16 +207,16 @@ Sellers' tokens expire and the library does not renew them; see the limits in
 
 <!-- sample: refund -->
 ```csharp
-public async Task<string?> RefundAsync(PaymentClients clients, string paymentId, decimal amount, string token, CancellationToken ct)
+public async Task<string?> RefundAsync(PaymentClients clients, string paymentId, decimal amount, string token, string refundKey, CancellationToken ct)
 {
-    var (refundId, error) = await clients.MercadoPago().CreateRefundAsync(paymentId, amount, token, ct);
-    if (error is not null) throw new InvalidOperationException(error);
-    return refundId;
+    // Save your own refund first and use its id as the key: sent again, the money goes back once.
+    var refund = await clients.MercadoPago().RefundAsync(paymentId, amount, token, refundKey, ct);
+    if (refund.Success) return refund.RefundId;
+    throw new InvalidOperationException(refund.Refused ? "Mercado Pago refused the refund." : "No clear answer: try again with the same key.");
 }
 ```
 
-Use the token of the account that received the payment. Every call is a new refund: if one fails without a clear answer,
-check the payment in Mercado Pago before trying again.
+Use the token of the account that received the payment. The older `CreateRefundAsync` makes a new refund with every call.
 
 ### 9. Test in QA
 
@@ -209,6 +231,28 @@ check the payment in Mercado Pago before trying again.
 - [ ] `Problems()` returns nothing.
 - [ ] The webhook address and the seller return address are the production ones.
 - [ ] One small real payment was made and refunded.
+
+## Wompi
+
+Wompi has a payment page too. Every try needs a new reference, also after a rejection.
+
+<!-- sample: wompi -->
+```csharp
+public string WompiPage(PaymentClients clients, string reference, decimal amount) =>
+    clients.Wompi().BuildCheckoutUrl(new WompiCheckoutRequest(reference, amount, DateTimeOffset.UtcNow.AddMinutes(15), "https://example.com/payments/return"));
+
+public async Task<bool> IsPaidWithWompiAsync(PaymentClients clients, string eventBody, string reference, decimal amount, CancellationToken ct)
+{
+    var news = WompiEvent.Read(eventBody, clients.Options.ActiveWompi.EventsSecret); // Null: not signed by Wompi, answer 401
+    if (news?.TransactionId is not { } id) return false;
+    var (payment, _) = await clients.Wompi().GetTransactionAsync(id, ct);
+    return payment is { Approved: true, Currency: "COP" } && payment.Reference == reference && payment.Amount == amount;
+}
+```
+
+- In Wompi's panel, set the events address once for QA and once for production.
+- The customer returns with `id`, the transaction, in the address. Look it up the same way.
+- `VoidAsync` gives back a whole card payment. Other methods, and a part of a payment, only in Wompi's panel.
 
 ## Nequi
 
@@ -238,6 +282,7 @@ public async Task<NequiPaymentState> ChargeAsync(PaymentClients clients, string 
 | 401 or 403 while restoring the package | `GITHUB_PACKAGES_TOKEN` is missing, expired, or lacks `read:packages` |
 | `CreateCheckoutAsync` throws | Wrong access token, or `Currency` is not the one of the account's country. `TestConnectionAsync` tells which |
 | `GetPaymentAsync` returns no payment | The token belongs to another account: a seller's payment needs that seller's token |
+| Wompi's page says that the signature is wrong | The integrity secret is of the other environment, or the address was changed after it was made |
 | Nequi answers `no_token` | Wrong client id or secret, or QA credentials used in production |
 
 ## Build and release
@@ -253,6 +298,19 @@ provider.
 To publish, run the **Publish** workflow from the Actions tab. It puts the package in GitHub Packages.
 
 ## Changes
+
+### 0.3.0
+
+Nothing that existed changed its signature.
+
+- Added Wompi Colombia: `WompiClient`, `WompiEvent` and the `Payments:Wompi` settings.
+- Added `RefundAsync`, which can be sent again without giving the money back twice.
+- Added `MpSignature`, `FindPaymentsAsync` and `CloseCheckoutAsync`.
+- `MpCheckoutRequest` takes an expiry, a notification address and payment types to leave out. A blank `SuccessUrl` sends no
+  return addresses.
+- `MpPaymentDetails` has `RefundedAmount` and `Method`.
+- Checkouts go through the app's `HttpClient`, like every other call, so its timeout applies. Before, they used one shared by
+  the whole process.
 
 ### 0.2.0
 
