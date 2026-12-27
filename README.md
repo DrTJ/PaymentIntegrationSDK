@@ -30,42 +30,25 @@ package's settings under **Manage Actions access**.
 **For coding agents:** add the package as above and do not copy this source into a project. Fix the library here, raise
 its version and publish it. If the restore fails with 401 or 403, the token is missing: ask the owner for it.
 
-## Use it
+## Integrate it, step by step
 
-```csharp
-builder.Services.AddRoyaPaymentServices(builder.Configuration);
-```
+You need a .NET 8 project and an account with at least one provider. Start in QA.
 
-```csharp
-public sealed class Checkout(PaymentClients clients)
-{
-    public async Task<string> StartAsync(string sellerToken, CancellationToken ct)
-    {
-        var result = await clients.MercadoPago().CreateCheckoutAsync(
-            new MpCheckoutRequest("Haircut", 25000, "appointment-1", "https://example.com/ok", "https://example.com/failed"),
-            sellerToken, ct);
-        return result.RedirectUrl;
-    }
-}
-```
+### 1. Install the package
 
-An app that keeps credentials in its own encrypted table passes them itself: `clients.MercadoPago(options)`.
+See [Install it](#install-it).
 
-**Never trust the return page or a webhook alone.** Anyone can open those addresses. Fetch the payment with
-`GetPaymentAsync`, then compare its amount and reference with your own record before marking anything paid.
+### 2. Add the settings
 
-## QA and production
-
-Both credential sets stay saved, and one setting picks which is in use. The default is QA.
+Copy the `Payments` section of [`appsettings.example.json`](appsettings.example.json) into the project's
+`appsettings.json` and leave the credentials empty there. Both credential sets stay saved, and `Environment` alone picks
+the one in use. The default is `Qa`.
 
 ```json
-{ "Payments": { "Environment": "Qa" } }
+{ "Payments": { "Environment": "Qa", "MercadoPago": { "Currency": "COP" } } }
 ```
 
-[`appsettings.example.json`](appsettings.example.json) lists every setting. `PaymentOptions.Problems()` names what is
-missing for the environment in use, without showing any value.
-
-### Credentials
+### 3. Add the credentials, outside the code
 
 Never commit them. On a developer's computer use user secrets:
 
@@ -96,12 +79,156 @@ They come from your application in the Mercado Pago developer panel, which keeps
 | `Channel`, `HeaderClientId`, `ServiceRegion`, `ServiceVersion` | Message headers Nequi assigns to each merchant |
 | `OAuthBaseUrl`, `PaymentsBaseUrl` | Optional: only if Nequi gives other addresses |
 
+### 4. Register the library
+
+In `Program.cs`:
+
+<!-- sample: program -->
+```csharp
+using RoyaPaymentServices.Configuration;
+
+builder.Services.AddRoyaPaymentServices(builder.Configuration);
+```
+
+After `builder.Build()`, log what is missing. It names settings and never shows a value:
+
+<!-- sample: problems -->
+```csharp
+foreach (var problem in app.Services.GetRequiredService<PaymentClients>().Options.Problems())
+    app.Logger.LogWarning("Payments: {Problem}", problem);
+```
+
+Then inject `PaymentClients` wherever you need it. An app that keeps credentials in its own encrypted table passes them
+itself: `clients.MercadoPago(options)`.
+
+### 5. Take a payment with Mercado Pago
+
+Save your own record first, with a unique reference and the amount. Then send the customer to the page you get back.
+
+<!-- sample: checkout -->
+```csharp
+public async Task<string> StartAsync(PaymentClients clients, string reference, decimal amount, CancellationToken ct)
+{
+    // The app's own account receives this one. To charge for a seller, pass the seller's token.
+    var token = clients.Options.ActiveMercadoPago.AccessToken!;
+    var checkout = await clients.MercadoPago().CreateCheckoutAsync(new MpCheckoutRequest(
+        Title: "Haircut",
+        Amount: amount,
+        ExternalReference: reference,
+        SuccessUrl: "https://example.com/payments/return",
+        FailureUrl: "https://example.com/payments/failed"), token, ct);
+    return checkout.RedirectUrl;
+}
+```
+
+### 6. Confirm it
+
+**Never trust the return page or a webhook alone.** Anyone can open those addresses. Fetch the payment and compare it
+with your own record. Use the same method for the return page and the webhook:
+
+<!-- sample: confirm -->
+```csharp
+public async Task<bool> IsPaidAsync(PaymentClients clients, string paymentId, string token, string reference, decimal amount, CancellationToken ct)
+{
+    var (payment, _) = await clients.MercadoPago().GetPaymentAsync(paymentId, token, ct);
+    return payment is { Approved: true } && payment.ExternalReference == reference && payment.Amount == amount;
+}
+```
+
+- **Return page:** Mercado Pago adds `payment_id` to the address.
+- **Webhook:** in the Mercado Pago panel, point payment notifications at a POST address of your app, and read them with
+  `MpNotification`. Answer 200 quickly, and expect the same notification more than once.
+
+<!-- sample: webhook -->
+```csharp
+app.MapPost("/payments/webhook", async (HttpRequest request, string? topic, string? id) =>
+{
+    using var reader = new StreamReader(request.Body);
+    var note = MpNotification.Read(id, topic, await reader.ReadToEndAsync());
+    if (note.PaymentId is not null)
+    {
+        // note.UserId is the seller's account: use that seller's token, then confirm as above.
+    }
+    return Results.Ok();
+});
+```
+
+Mark the record paid only once, even if the return page and the webhook arrive together.
+
+### 7. Let sellers connect their accounts (optional)
+
+Needs `ClientId` and `ClientSecret`, and the return address saved in the Mercado Pago panel. Send the seller to
+`BuildAuthorizeUrl(state, redirectUri)`, with a random `state` that you check on return. Then exchange the code:
+
+<!-- sample: connect -->
+```csharp
+public async Task<MpOAuthResult> ConnectAsync(PaymentClients clients, string code, string redirectUri, CancellationToken ct)
+{
+    var result = await clients.MercadoPago().ExchangeCodeAsync(code, redirectUri, ct);
+    // When result.Success, store AccessToken, RefreshToken and MercadoPagoUserId encrypted, with the seller.
+    return result;
+}
+```
+
+To keep a commission, set `MarketplaceFee` in the checkout.
+
+### 8. Refund
+
+<!-- sample: refund -->
+```csharp
+public async Task<string?> RefundAsync(PaymentClients clients, string paymentId, decimal amount, string token, CancellationToken ct)
+{
+    var (refundId, error) = await clients.MercadoPago().CreateRefundAsync(paymentId, amount, token, ct);
+    if (error is not null) throw new InvalidOperationException(error);
+    return refundId;
+}
+```
+
+Use the token of the account that received the payment.
+
+### 9. Test in QA
+
+1. Run `TestConnectionAsync(token)`: it checks the credentials without charging anything.
+2. Pay with a Mercado Pago test buyer and test card, once approved and once rejected.
+3. Check that the webhook arrives, that a second delivery changes nothing, and that a refund works.
+
+### 10. Go live
+
+- [ ] Production credentials are on the server, in environment variables or an encrypted store.
+- [ ] `Payments__Environment=Production` is set there.
+- [ ] `Problems()` returns nothing.
+- [ ] The webhook address and the seller return address are the production ones.
+- [ ] One small real payment was made and refunded.
+
 ## Nequi
 
 Nequi Conecta gives these values during onboarding. Until then, these parts are assumptions and must be confirmed in QA:
 
 - the addresses of the sandbox and production servers;
 - the field names for status, cancel and reverse.
+
+Nequi has no payment page. The customer approves a notification on their phone:
+
+<!-- sample: nequi -->
+```csharp
+public async Task<NequiPaymentState> ChargeAsync(PaymentClients clients, string phone, decimal amount, CancellationToken ct)
+{
+    var nequi = clients.Nequi();
+    var push = await nequi.RequestPushPaymentAsync(new NequiPushPaymentRequest(phone, amount, "Haircut"), ct);
+    if (!push.Success) throw new InvalidOperationException(push.ErrorMessage);
+    // Save push.TransactionId, show a waiting page, and ask again every few seconds.
+    return (await nequi.GetPaymentStatusAsync(push.TransactionId!, phone, ct)).State;
+}
+```
+
+## When something fails
+
+| What you see | Likely cause |
+|---|---|
+| 401 or 403 while restoring the package | `GITHUB_PACKAGES_TOKEN` is missing, expired, or lacks `read:packages` |
+| `CreateCheckoutAsync` throws | Wrong access token, or `Currency` is not the one of the account's country. `TestConnectionAsync` tells which |
+| `GetPaymentAsync` returns no payment | The token belongs to another account: a seller's payment needs that seller's token |
+| Nequi answers `no_token` | Wrong client id or secret, or QA credentials used in production |
 
 ## Build and release
 
