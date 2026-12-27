@@ -20,24 +20,58 @@ switch, payments, refunds, seller balances and more.
 
 ## Install it
 
-The package is in GitHub Packages, which asks for a token even to read.
+The package is in GitHub Packages, which asks for a token even to read. The token lives in a `nuget.config` that git
+ignores, next to the solution, on every machine that builds (the owner's computer, the server, a Docker build).
 
-1. Copy [`nuget.config.example`](nuget.config.example) to the project's root folder as `nuget.config`. If the project
-   already has one, add the `github-drtj` parts to it.
-2. Set the environment variable `GITHUB_PACKAGES_TOKEN` to a GitHub personal access token (classic) that has only the
-   `read:packages` permission. Never write the token in a file of the project.
+Do these steps without asking the owner anything but the token:
+
+1. Copy [`nuget.config.template`](nuget.config.template) to the solution's folder twice: once as
+   `nuget.config.template` (committed) and once as `nuget.config` (not committed). If the project already has a
+   `nuget.config`, add the `github-drtj` source, mapping and credentials to it instead.
+2. Add `nuget.config` to the project's `.gitignore`, and check `git status` does not list it.
 3. Add the package:
 
+   ```bash
+   dotnet add package RoyaPaymentServices --version 0.4.0
+   ```
+
+4. Make the file required: copy [`nuget-config-check.targets`](nuget-config-check.targets) into the solution's folder
+   as `Directory.Build.targets` (or merge its target into an existing one) and commit it. Every build and restore then
+   stops with a clear message when `nuget.config` is missing or still holds the placeholder, instead of a bare 401.
+5. Tell the owner the one thing only they can do, and nothing else:
+   *"Create a GitHub token (classic) with only `read:packages`: GitHub → profile picture → Settings → Developer
+   settings → Personal access tokens → Tokens (classic) → Generate new token (classic). Paste it in `nuget.config`
+   in place of `PASTE_READ_PACKAGES_TOKEN_HERE`, on this computer and on the server."*
+   One token works for every project of this account, so if the owner already has one, reuse it.
+6. Never read, print, log or commit the token. To check it is filled in without seeing it, run
+   `grep -c PASTE_READ_PACKAGES_TOKEN_HERE nuget.config`; `0` means it was replaced.
+
+**Deploy scripts:** a script that copies the project to a server and builds there must stop before it connects when
+the file is missing, because the server's build would fail and the app would break. Add this near the top:
+
 ```bash
-dotnet add package RoyaPaymentServices --version 0.4.0
+NUGET_CONFIG="path/to/solution/nuget.config"
+if [[ ! -f "$NUGET_CONFIG" ]] || grep -q PASTE_READ_PACKAGES_TOKEN_HERE "$NUGET_CONFIG"; then
+  echo "ERROR: $NUGET_CONFIG is missing or has no token, so GitHub Packages is not set up." >&2
+  echo "The build on the server would fail and the app would break. Copy nuget.config.template and paste a read:packages token." >&2
+  exit 1
+fi
 ```
 
+Make sure the copy step does not exclude `nuget.config`.
+
+**Docker:** if the image is built with `COPY` of the solution folder, the `nuget.config` copy goes into the build
+stage. Use a multi-stage build so the final image, which only takes the published output, does not contain it.
+
+**Environment variable instead of a file:** put `%GITHUB_PACKAGES_TOKEN%` as the `ClearTextPassword` value and set
+that variable on each machine.
+
 In a GitHub Actions workflow of this account, no personal token is needed. Give the job `packages: read`, set
-`GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}` and, if the package is private, allow that repository in the
-package's settings under **Manage Actions access**.
+`GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}` with `%GITHUB_PACKAGES_TOKEN%` in the config, and, if the package is
+private, allow that repository in the package's settings under **Manage Actions access**.
 
 **For coding agents:** add the package as above and do not copy this source into a project. Fix the library here, raise
-its version and publish it. If the restore fails with 401 or 403, the token is missing: ask the owner for it.
+its version and publish it. If the restore fails with 401 or 403, the token is missing or still the placeholder.
 
 ## Integrate it, step by step
 
@@ -306,7 +340,7 @@ public async Task<NequiPaymentState> ChargeAsync(PaymentClients clients, string 
 
 | What you see | Likely cause |
 |---|---|
-| 401 or 403 while restoring the package | `GITHUB_PACKAGES_TOKEN` is missing, expired, or lacks `read:packages` |
+| 401 or 403 while restoring the package | The token in `nuget.config` is missing, still the placeholder, expired, or lacks `read:packages` |
 | `CreateCheckoutAsync` throws | Wrong access token, or `Currency` is not the one of the account's country. `TestConnectionAsync` tells which |
 | `GetPaymentAsync` returns no payment | The token belongs to another account: a seller's payment needs that seller's token |
 | Wompi's page says that the signature is wrong | The integrity secret is of the other environment, or the address was changed after it was made |
@@ -325,6 +359,11 @@ provider.
 To publish, run the **Publish** workflow from the Actions tab. It puts the package in GitHub Packages.
 
 ## Changes
+
+### Unreleased (docs only)
+
+- `nuget.config.template` (was `nuget.config.example`) keeps the token in a git-ignored `nuget.config`;
+  `nuget-config-check.targets` makes every build require it; "Install it" lists the steps for agents.
 
 ### 0.4.0
 
