@@ -1,0 +1,16 @@
+<!--
+  Copy into the consuming project's Directory.Build.targets (next to the solution) so every build stops with a clear
+  message when nuget.config is missing or still has the placeholder token. NuGet would otherwise fail later with a
+  bare 401. It never reads or prints the token itself.
+-->
+<Project>
+  <PropertyGroup>
+    <_RoyaNuGetConfig>$([MSBuild]::GetPathOfFileAbove('nuget.config', '$(MSBuildProjectDirectory)'))</_RoyaNuGetConfig>
+  </PropertyGroup>
+  <Target Name="RoyaRequireNuGetConfig" BeforeTargets="Restore;CollectPackageReferences;Build">
+    <Error Condition="'$(_RoyaNuGetConfig)' == ''"
+           Text="nuget.config is missing. Copy nuget.config.template to nuget.config next to the solution and paste a GitHub read:packages token in place of PASTE_READ_PACKAGES_TOKEN_HERE. See the RoyaPaymentServices README, 'Install it'." />
+    <Error Condition="'$(_RoyaNuGetConfig)' != '' And $([System.IO.File]::ReadAllText('$(_RoyaNuGetConfig)').Contains('PASTE_READ_PACKAGES_TOKEN_HERE'))"
+           Text="nuget.config still has the placeholder token. Paste a GitHub read:packages token in place of PASTE_READ_PACKAGES_TOKEN_HERE in $(_RoyaNuGetConfig)." />
+  </Target>
+</Project>

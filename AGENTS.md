@@ -33,7 +33,7 @@ Ask only what the project does not answer. Do not guess these.
 | What happens to an order whose payment is pending, rejected or abandoned? | Pending payments are normal with cash and bank transfer |
 | What are the public HTTPS addresses for testing and for production? | Return pages, the webhook and the seller connection need them |
 | Are the QA credentials saved, and under which setting names? | See the README, step 3 |
-| Is `GITHUB_PACKAGES_TOKEN` set on this computer, in CI and on the server? | The package cannot be downloaded without it |
+| Only the token. Set up the git-ignored `nuget.config` from [`nuget.config.template`](nuget.config.template) yourself (README, "Install it"), then ask the owner to paste a `read:packages` token into it | The package cannot be downloaded without it |
 
 **Never ask for a secret in chat, and never print, log or commit one.** Ask the owner to save it, and give the exact
 command or setting name. To see whether settings are missing, call `Options.Problems()`, which never shows a value.
