@@ -1,0 +1,32 @@
+# Publishes the package to nuget.org with Trusted Publishing: nuget.org gives this run a key that lasts an hour,
+# so no key is stored anywhere. Run it by hand from the Actions tab.
+name: Publish
+on:
+  workflow_dispatch:
+    inputs:
+      nuget_user:
+        description: nuget.org profile name (not the email)
+        required: true
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test --configuration Release
+      - run: dotnet pack src/RoyaPaymentServices --configuration Release --output artifacts
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ inputs.nuget_user }}
+      - run: dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_KEY" --source https://api.nuget.org/v3/index.json
+        env:
+          NUGET_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}

@@ -92,6 +92,11 @@ dotnet pack src/RoyaPaymentServices -c Release -o artifacts
 Raise `Version` in `src/RoyaPaymentServices/RoyaPaymentServices.csproj` for every release. The tests never contact a
 provider.
 
+To publish to nuget.org, run the **Publish** workflow from the Actions tab. It uses
+[Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing), so no key is stored. nuget.org needs
+a policy once: repository owner `DrTJ`, repository `PaymentIntegrationSDK`, workflow file `publish.yml`. A published
+version can be hidden but never replaced or deleted.
+
 ## Changes
 
 ### 0.2.0

@@ -10,6 +10,9 @@
     <Version>0.2.0</Version>
     <Authors>Roya Pajoohesh</Authors>
     <Description>Reusable, app-agnostic payment gateway clients (Nequi, Mercado Pago) shared across Roya Pajoohesh projects.</Description>
+    <PackageProjectUrl>https://github.com/DrTJ/PaymentIntegrationSDK</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/DrTJ/PaymentIntegrationSDK</RepositoryUrl>
+    <PackageTags>payments;mercadopago;nequi;colombia;latam</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
