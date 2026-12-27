@@ -92,4 +92,85 @@ public class MercadoPagoTests
     [InlineData(null, null, """{"type":"plan","data":{"id":"55"}}""", null, null)]
     public void Notifications_are_read(string? id, string? topic, string? body, string? payment, string? user) =>
         Assert.Equal(new MpNotification(payment, user), MpNotification.Read(id, topic, body));
+
+    [Fact]
+    public async Task A_checkout_can_end_and_say_where_notifications_go()
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"id":"p-1","init_point":"https://pay"}"""));
+        var end = new DateTimeOffset(2030, 1, 2, 10, 30, 0, TimeSpan.FromHours(-5));
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("Order 1", 25000, "ref", "https://ok", "https://no")
+            { ExpiresAt = end, NotificationUrl = "https://api/webhook", ExcludedPaymentTypes = new[] { "ticket", "atm" } }, "token");
+        var body = JsonDocument.Parse(http.Requests.Single().Body).RootElement;
+        Assert.True(body.GetProperty("expires").GetBoolean());
+        Assert.Equal(end, DateTimeOffset.Parse(body.GetProperty("expiration_date_to").GetString()!, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Matches(@"(Z|[+-]\d\d:\d\d)$", body.GetProperty("expiration_date_to").GetString());
+        Assert.Equal("https://api/webhook", body.GetProperty("notification_url").GetString());
+        Assert.Equal(new[] { "ticket", "atm" }, body.GetProperty("payment_methods").GetProperty("excluded_payment_types").EnumerateArray().Select(x => x.GetProperty("id").GetString()));
+
+        // Without any of it, nothing changes for the apps that already use the library
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("x", 1, "r", "https://ok", "https://no"), "token");
+        var plain = http.Requests.Last().Body;
+        Assert.DoesNotContain("expiration_date_to", plain);
+        Assert.DoesNotContain("notification_url", plain);
+        Assert.DoesNotContain("payment_methods", plain);
+        Assert.Contains("\"auto_return\":\"approved\"", plain);
+        await Client(http).CreateCheckoutAsync(new MpCheckoutRequest("x", 1, "r", "", ""), "token");
+        Assert.DoesNotContain("auto_return", http.Requests.Last().Body);
+    }
+
+    [Fact]
+    public async Task A_checkout_can_be_closed()
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.OK, """{"id":"p-1"}"""));
+        await Client(http).CloseCheckoutAsync("p-1", "token");
+        var sent = http.Requests.Single();
+        Assert.Equal((System.Net.Http.HttpMethod.Put, "https://api.mercadopago.com/checkout/preferences/p-1", "Bearer token"), (sent.Method, sent.Url, sent.Authorization));
+        var body = JsonDocument.Parse(sent.Body).RootElement;
+        Assert.True(body.GetProperty("expires").GetBoolean());
+        Assert.True(DateTimeOffset.Parse(body.GetProperty("expiration_date_to").GetString()!, System.Globalization.CultureInfo.InvariantCulture) < DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task Payments_are_found_by_reference()
+    {
+        var http = new FakeHttp(_ => (HttpStatusCode.OK, """{"results":[{"id":2,"status":"approved","transaction_amount":100,"transaction_amount_refunded":40,"currency_id":"COP","external_reference":"a b","payment_method_id":"visa"},{"id":1,"status":"rejected"}]}"""));
+        var (payments, _) = await Client(http).FindPaymentsAsync("a b", "token");
+        Assert.Equal(new[] { "2", "1" }, payments!.Select(p => p.PaymentId));
+        Assert.Equal((true, 40m, "visa"), (payments![0].Approved, payments[0].RefundedAmount, payments[0].Method));
+        Assert.EndsWith("external_reference=a%20b", new Uri(http.Requests.Single().Url).AbsoluteUri);
+        Assert.Null((await Client(new FakeHttp(_ => (HttpStatusCode.Unauthorized, "{}"))).FindPaymentsAsync("a", "token")).Payments);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Created, true, false)]
+    [InlineData(HttpStatusCode.BadRequest, false, true)]
+    [InlineData(HttpStatusCode.BadGateway, false, false)]
+    public async Task A_refund_keeps_its_key_and_says_whether_it_is_certain(HttpStatusCode status, bool success, bool refused)
+    {
+        var http = new FakeHttp(_ => (status, """{"id":77}"""));
+        var result = await Client(http).RefundAsync("9", 10.5m, "token", "refund-1");
+        Assert.Equal((success, refused), (result.Success, result.Refused));
+        Assert.Equal(("refund-1", """{"amount":10.5}"""), (http.Requests.Single().Headers["X-Idempotency-Key"], http.Requests.Single().Body));
+    }
+
+    [Fact]
+    public async Task A_refund_without_an_answer_is_neither_done_nor_refused()
+    {
+        var result = await Client(new FakeHttp(_ => throw new HttpRequestException("lost"))).RefundAsync("9", 1, "token", "k");
+        Assert.False(result.Success || result.Refused);
+    }
+
+    [Fact]
+    public void Only_notifications_signed_with_the_secret_are_valid()
+    {
+        // Made apart from this library: printf 'id:55;request-id:r-1;ts:1742505638683;' | openssl dgst -sha256 -hmac secret
+        const string good = "ts=1742505638683,v1=59f7e02199c682e2f9e4b3d97e8af7fa24d48bdc3171523786bfd94d078d4d17", noRequest = "ts=1742505638683, v1=798f68c536f160c1a8b3f60ba1a471841487d23865b95bc5d7c930726ea9afb6";
+        Assert.True(MpSignature.IsValid(good, "r-1", "55", "secret"));
+        Assert.True(MpSignature.IsValid(noRequest, null, "55", "secret"));
+        Assert.False(MpSignature.IsValid(good, "r-1", "56", "secret"));
+        Assert.False(MpSignature.IsValid(good, "r-1", "55", "other"));
+        Assert.False(MpSignature.IsValid(good, "r-1", "55", ""));
+        Assert.False(MpSignature.IsValid("ts=1,v1=zz", "r-1", "55", "secret"));
+        Assert.False(MpSignature.IsValid(null, "r-1", "55", "secret"));
+    }
 }

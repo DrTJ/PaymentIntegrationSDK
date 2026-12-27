@@ -37,6 +37,13 @@ public class ConfigurationTests
     }
 
     [Fact]
+    public void A_wompi_key_of_the_other_environment_is_a_problem()
+    {
+        var problems = Build(("Environment", "Production"), ("Wompi:Production:PublicKey", "pub_prod_1"), ("Wompi:Production:PrivateKey", "prv_test_2"), ("Wompi:Production:EventsSecret", "prod_events_3")).Options.Problems();
+        Assert.Equal(new[] { "Payments:Wompi:Production:PrivateKey must start with prv_prod_", "Payments:Wompi:Production:IntegritySecret is missing." }, problems);
+    }
+
+    [Fact]
     public void The_example_file_matches_the_options()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "../../../../../appsettings.example.json");
@@ -44,6 +51,6 @@ public class ConfigurationTests
         var options = config.GetSection(PaymentOptions.Section).Get<PaymentOptions>(o => o.ErrorOnUnknownConfiguration = true)!;
         Assert.Equal(PaymentEnvironment.Qa, options.Environment);
         // The example must stay empty of credentials.
-        Assert.False(options.MercadoPago.Qa.Any || options.MercadoPago.Production.Any || options.Nequi.Qa.Any || options.Nequi.Production.Any);
+        Assert.False(options.MercadoPago.Qa.Any || options.MercadoPago.Production.Any || options.Nequi.Qa.Any || options.Nequi.Production.Any || options.Wompi.Qa.Any || options.Wompi.Production.Any);
     }
 }

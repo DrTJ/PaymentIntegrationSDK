@@ -1,5 +1,6 @@
 using RoyaPaymentServices.MercadoPago;
 using RoyaPaymentServices.Nequi;
+using RoyaPaymentServices.Wompi;
 
 namespace RoyaPaymentServices.Configuration;
 
@@ -21,9 +22,11 @@ public sealed class PaymentOptions
     public PaymentEnvironment Environment { get; set; } = PaymentEnvironment.Qa;
     public MercadoPagoSettings MercadoPago { get; set; } = new();
     public NequiSettings Nequi { get; set; } = new();
+    public WompiSettings Wompi { get; set; } = new();
 
     public MercadoPagoCredentials ActiveMercadoPago => Environment == PaymentEnvironment.Production ? MercadoPago.Production : MercadoPago.Qa;
     public NequiCredentials ActiveNequi => Environment == PaymentEnvironment.Production ? Nequi.Production : Nequi.Qa;
+    public WompiCredentials ActiveWompi => Environment == PaymentEnvironment.Production ? Wompi.Production : Wompi.Qa;
 
     /// <summary>
     /// What is wrong with the credentials in use, naming settings and never their values. A provider with nothing filled
@@ -61,6 +64,22 @@ public sealed class PaymentOptions
             Need("Nequi", nameof(nequi.ServiceVersion), nequi.ServiceVersion);
         }
 
+        var wompi = ActiveWompi;
+        if (wompi.Any)
+        {
+            // Wompi's keys say what they are, so a test key in production, or two keys swapped, is found here
+            var mode = Environment == PaymentEnvironment.Production ? "prod" : "test";
+            foreach (var (name, value, start) in new[]
+            {
+                (nameof(wompi.PublicKey), wompi.PublicKey, $"pub_{mode}_"), (nameof(wompi.PrivateKey), wompi.PrivateKey, $"prv_{mode}_"),
+                (nameof(wompi.EventsSecret), wompi.EventsSecret, $"{mode}_events_"), (nameof(wompi.IntegritySecret), wompi.IntegritySecret, $"{mode}_integrity_")
+            })
+            {
+                Need("Wompi", name, value);
+                if (!string.IsNullOrWhiteSpace(value) && !value.Trim().StartsWith(start, StringComparison.Ordinal)) problems.Add($"{Section}:Wompi:{Environment}:{name} must start with {start}");
+            }
+        }
+
         return problems;
     }
 }
@@ -85,6 +104,28 @@ public sealed class MercadoPagoCredentials
     public bool Any => new[] { AccessToken, ClientId, ClientSecret }.Any(v => !string.IsNullOrWhiteSpace(v));
 
     public MercadoPagoOptions ToOptions(string currency) => new() { OAuthClientId = ClientId, OAuthClientSecret = ClientSecret, Currency = currency };
+}
+
+public sealed class WompiSettings
+{
+    public WompiCredentials Qa { get; set; } = new();
+    public WompiCredentials Production { get; set; } = new();
+}
+
+public sealed class WompiCredentials
+{
+    public string? PublicKey { get; set; }
+    public string? PrivateKey { get; set; }
+    public string? EventsSecret { get; set; }
+    public string? IntegritySecret { get; set; }
+
+    public bool Any => new[] { PublicKey, PrivateKey, EventsSecret, IntegritySecret }.Any(v => !string.IsNullOrWhiteSpace(v));
+
+    public WompiOptions ToOptions(PaymentEnvironment environment) => new()
+    {
+        PublicKey = PublicKey?.Trim() ?? "", PrivateKey = PrivateKey?.Trim() ?? "", EventsSecret = EventsSecret?.Trim() ?? "", IntegritySecret = IntegritySecret?.Trim() ?? "",
+        UseSandbox = environment != PaymentEnvironment.Production
+    };
 }
 
 public sealed class NequiSettings

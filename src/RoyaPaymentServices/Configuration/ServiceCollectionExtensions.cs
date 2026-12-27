@@ -12,6 +12,7 @@ public static class ServiceCollectionExtensions
         services.Configure<PaymentOptions>(configuration.GetSection(PaymentOptions.Section));
         services.AddHttpClient(PaymentClients.MercadoPagoHttpClient);
         services.AddHttpClient(PaymentClients.NequiHttpClient);
+        services.AddHttpClient(PaymentClients.WompiHttpClient);
         services.AddSingleton<NequiTokenCache>();
         services.AddSingleton<PaymentClients>();
         return services;
