@@ -5,7 +5,7 @@ Payment provider clients for .NET 8, shared by Roya Pajoohesh projects. The pack
 | Provider | What it does | State |
 |---|---|---|
 | Mercado Pago | Checkout Pro, seller connect (OAuth), refunds, payment lookup, webhooks and their signature, credential test | In use |
-| Wompi (Colombia) | Payment page (Web Checkout), transaction lookup, voids, signed events, credential test | Written from Wompi's documentation; not tried with a real account yet |
+| Wompi (Colombia) | Payment page (Web Checkout), saved cards, transaction lookup, voids, signed events, credential test | Written from Wompi's documentation; not tried with a real account yet |
 | Nequi | Push payments, status, cancel, reverse | Needs merchant onboarding with Nequi Conecta; see [Nequi](#nequi) |
 | dLocal | Hosted payment page (redirect flow), payment lookup, full and partial refunds, signed notifications | Written from dLocal's documentation; not tried with a real account yet. See [dLocal](#dlocal) |
 
@@ -32,7 +32,7 @@ Do these steps without asking the owner anything but the token:
 3. Add the package:
 
    ```bash
-   dotnet add package RoyaPaymentServices --version 0.4.0
+   dotnet add package RoyaPaymentServices --version 0.5.0
    ```
 
 4. Make the file required: copy [`nuget-config-check.targets`](nuget-config-check.targets) into the solution's folder
@@ -291,6 +291,8 @@ public async Task<bool> IsPaidWithWompiAsync(PaymentClients clients, string even
 
 - In Wompi's panel, set the events address once for QA and once for production.
 - The customer returns with `id`, the transaction, in the address. Look it up the same way.
+- Saved cards: Wompi's widget takes the card and gives a token, `SaveCardAsync` keeps it, and `ChargeSavedCardAsync` charges it. The steps are
+  in [AGENTS.md](AGENTS.md#wompi).
 - `VoidAsync` gives back a whole card payment. Other methods, and a part of a payment, only in Wompi's panel.
 
 ## dLocal
@@ -364,6 +366,11 @@ To publish, run the **Publish** workflow from the Actions tab. It puts the packa
 
 - `nuget.config.template` (was `nuget.config.example`) keeps the token in a git-ignored `nuget.config`;
   `nuget-config-check.targets` makes every build require it; "Install it" lists the steps for agents.
+
+### 0.5.0
+
+- Wompi saved cards: `GetAgreementsAsync`, `SaveCardAsync` and `ChargeSavedCardAsync`.
+- **Wompi's `TestConnectionAsync` works again.** Wompi closed the address it used on 31 October 2026, so good keys looked wrong.
 
 ### 0.4.0
 

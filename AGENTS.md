@@ -102,9 +102,17 @@ async method also takes an optional `CancellationToken` last.
 | `BuildCheckoutUrl(WompiCheckoutRequest)` | The address of the payment page. Nothing is sent | Throws for a missing key or an amount with more than two decimals |
 | `GetTransactionAsync(transactionId)` | `(WompiTransaction? Transaction, HttpStatusCode? StatusCode)` | `Transaction` is null; throws if there is no connection |
 | `VoidAsync(transactionId)` | `WompiVoidResult(Success, StatusCode, Error)` and `Refused` | Does not throw. Not certain: read the transaction |
+| `GetAgreementsAsync()` | `WompiAgreements?`: the two documents that a customer accepts before a card is saved | Null when the public key is refused; throws if there is no connection |
+| `SaveCardAsync(WompiSaveCardRequest)` | `WompiSaveCardResult(Card, StatusCode, Error)`, `Success` and `Refused` | Does not throw |
+| `ChargeSavedCardAsync(WompiCardCharge)` | `WompiChargeResult(Transaction, StatusCode, Error)` and `Refused` | Does not throw. No transaction and not refused: the card may be charged, so wait for the event |
 | `TestConnectionAsync()` | `WompiConnectionTest(PublicKey, MerchantName)`. Only the public key can be checked | Does not throw |
 
 - `WompiCheckoutRequest(Reference, Amount, ExpiresAt?, RedirectUrl?)`. A new reference for every try.
+- **Saved cards.** Put Wompi's widget with `data-widget-operation="tokenize"` in a form of the app's own page: it posts
+  `payment_source_token`. The app never sees the card number. Show both documents of `GetAgreementsAsync` with a box to tick,
+  then call `SaveCardAsync`. Keep only `Card.Id`, the brand, the last four and the expiry, on the server.
+- `WompiCardCharge(Reference, Amount, SavedCardId, CustomerEmail, Installments = 1, Recurring = false)`. The answer is often
+  PENDING: read the transaction again or wait for the event before marking the order paid.
 - `WompiTransaction(Id, Status, Amount, Currency, Reference, Method)`, and `Approved`, `Voided`. Amounts are in pesos.
 - `WompiEvent.Read(body, eventsSecret)` gives `Name` and `TransactionId`, or null when Wompi did not sign it. Use the body
   exactly as it came in.
@@ -153,6 +161,8 @@ The library does **not** do these. Handle them in the app, or tell the owner.
   payments only. Wompi's is only set in its panel.
 - **Finding a Wompi payment by reference.** Wompi does not document a search. The transaction id comes with the event or
   with the customer who returns.
+- **Deleting a saved card at Wompi.** Wompi documents it only for DaviPlata and Bancolombia. Forget its id in the app: without it
+  nobody can charge the card.
 - **Refunding a part with Wompi**, or anything that was not a card. Do it in Wompi's panel.
 - **Wompi with real keys.** It was written from the documentation and tested with fake answers. Try it in QA first.
 - **`merchant_order` notifications.** `Read` lets them through, but the id is an order's and not a payment's, so
