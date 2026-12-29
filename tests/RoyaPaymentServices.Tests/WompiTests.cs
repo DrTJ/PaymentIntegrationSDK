@@ -65,8 +65,56 @@ public class WompiTests
     {
         var http = new FakeHttp(_ => (HttpStatusCode.OK, """{"data":{"name":"Shop"}}"""));
         Assert.Equal(new WompiConnectionTest(WompiCheck.Works, "Shop"), await Client(http).TestConnectionAsync());
-        Assert.EndsWith("/merchants/pub_test_a", http.Requests.Single().Url);
+        Assert.Equal(("https://sandbox.wompi.co/v1/merchants/info", "pub_test_a"), (http.Requests.Single().Url, http.Requests.Single().Headers["x-merchant-public-key"]));
         Assert.Equal(WompiCheck.Refused, (await Client(new FakeHttp(_ => (HttpStatusCode.NotFound, "{}"))).TestConnectionAsync()).PublicKey);
         Assert.Equal(WompiCheck.Unreachable, (await Client(new FakeHttp(_ => throw new HttpRequestException())).TestConnectionAsync()).PublicKey);
+    }
+
+    [Fact]
+    public async Task The_agreements_are_read_with_the_public_key()
+    {
+        const string good = """{"data":{"name":"Shop","presigned_acceptance":{"acceptance_token":"t1","permalink":"https://w/policy.pdf","type":"END_USER_POLICY"},"presigned_personal_data_auth":{"acceptance_token":"t2","permalink":"https://w/data.pdf","type":"PERSONAL_DATA_AUTH"}}}""";
+        var http = new FakeHttp(_ => (HttpStatusCode.OK, good));
+        Assert.Equal(new WompiAgreements("t1", "https://w/policy.pdf", "t2", "https://w/data.pdf"), await Client(http).GetAgreementsAsync());
+        Assert.Null(http.Requests.Single().Authorization);
+        Assert.Null(await Client(new FakeHttp(_ => (HttpStatusCode.OK, "{\"data\":{\"name\":\"Shop\"}}"))).GetAgreementsAsync());
+        Assert.Null(await Client(new FakeHttp(_ => (HttpStatusCode.NotFound, "{}"))).GetAgreementsAsync());
+        await Assert.ThrowsAsync<HttpRequestException>(() => Client(new FakeHttp(_ => (HttpStatusCode.BadGateway, ""))).GetAgreementsAsync());
+    }
+
+    [Fact]
+    public async Task A_card_is_saved_with_the_private_key()
+    {
+        var card = new WompiSaveCardRequest("tok_test_1", "a@example.com", "t1", "t2");
+        var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"data":{"id":3891,"type":"CARD","status":"AVAILABLE","public_data":{"type":"CARD","brand":"VISA","last_four":"4242","exp_month":"08","exp_year":"28"}}}"""));
+        var saved = await Client(http).SaveCardAsync(card);
+        Assert.Equal(new WompiSavedCard("3891", "AVAILABLE", "VISA", "4242", "08", "28"), saved.Card);
+        Assert.True(saved is { Success: true, Card.Available: true });
+        var sent = http.Requests.Single();
+        Assert.Equal(("https://sandbox.wompi.co/v1/payment_sources", "Bearer prv_test_b"), (sent.Url, sent.Authorization));
+        Assert.Equal("""{"type":"CARD","token":"tok_test_1","customer_email":"a@example.com","acceptance_token":"t1","accept_personal_auth":"t2"}""", sent.Body);
+        // Wompi may say less about the card
+        Assert.Equal(new WompiSavedCard("1", "PENDING", null, null, null, null), (await Client(new FakeHttp(_ => (HttpStatusCode.Created, """{"data":{"id":1,"status":"PENDING"}}"""))).SaveCardAsync(card)).Card);
+        Assert.True((await Client(new FakeHttp(_ => (HttpStatusCode.UnprocessableEntity, "{}"))).SaveCardAsync(card)).Refused);
+        Assert.True((await Client(new FakeHttp(_ => throw new HttpRequestException("down"))).SaveCardAsync(card)) is { Success: false, Refused: false, StatusCode: null });
+    }
+
+    [Fact]
+    public async Task A_saved_card_is_charged_with_a_signature()
+    {
+        var charge = new WompiCardCharge("ref-1", 35000, "3891", "a@example.com");
+        var http = new FakeHttp(_ => (HttpStatusCode.Created, """{"data":{"id":"1-2","status":"PENDING","amount_in_cents":3500000,"currency":"COP","reference":"ref-1","payment_method_type":"CARD"}}"""));
+        var result = await Client(http).ChargeSavedCardAsync(charge);
+        Assert.Equal(new WompiTransaction("1-2", "PENDING", 35000m, "COP", "ref-1", "CARD"), result.Transaction);
+        var sent = http.Requests.Single();
+        Assert.Equal(("https://sandbox.wompi.co/v1/transactions", "Bearer prv_test_b"), (sent.Url, sent.Authorization));
+        // The same signature as the page: printf 'ref-13500000COPtest_integrity_d' | sha256sum
+        Assert.Equal("""{"amount_in_cents":3500000,"currency":"COP","signature":"d4d2d2193ea8c17250d370b97d6273be8ecbf29c013ce7b16ef68899f2eb5a5d","customer_email":"a@example.com","reference":"ref-1","payment_source_id":3891,"recurrent":false,"payment_method":{"installments":1}}""", sent.Body);
+        Assert.True((await Client(new FakeHttp(_ => (HttpStatusCode.UnprocessableEntity, "{}"))).ChargeSavedCardAsync(charge)).Refused);
+        // The card may be charged
+        Assert.True((await Client(new FakeHttp(_ => (HttpStatusCode.GatewayTimeout, ""))).ChargeSavedCardAsync(charge)) is { Transaction: null, Refused: false });
+        await Assert.ThrowsAsync<ArgumentException>(() => Client(Nobody).ChargeSavedCardAsync(charge with { Amount = 1.005m }));
+        await Assert.ThrowsAsync<ArgumentException>(() => Client(Nobody).ChargeSavedCardAsync(charge with { SavedCardId = "x" }));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Client(Nobody).ChargeSavedCardAsync(charge with { Installments = 0 }));
     }
 }
